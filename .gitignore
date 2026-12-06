@@ -1,0 +1,64 @@
+# ==============================================================================
+# Visual Studio 2022 - File utente, cache e impostazioni locali
+# ==============================================================================
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.vcxproj.user
+*.db
+*.opendb
+*.VC.db
+*.VC.VC.opendb
+*.sdf
+*.opensdf
+ipch/
+Browse.VC.db
+
+# Cartelle di output compilazione (senza toccare dependencies_GL_GLFW/bin/)
+[Dd]ebug/
+[Rr]elease/
+x64/
+Win32/
+/bin/
+/obj/
+Progetto3D/bin/
+Progetto3D/obj/
+build/
+
+# Pacchetti NuGet (ripristinabili automaticamente da VS2022)
+packages/
+
+# ==============================================================================
+# Artefatti di compilazione C/C++
+# ==============================================================================
+*.exe
+*.pdb
+*.ilk
+*.idb
+*.iobj
+*.ipdb
+*.tlog
+*.log
+*.exp
+*.pch
+*.res
+*.lastbuildstate
+*.obj
+*.lib
+*.dll
+
+# IMPORTANTE: mantieni i modelli 3D Wavefront (.obj) e le librerie di progetto!
+!**/models/**/*.obj
+!**/models/*.obj
+!Progetto3D/dependencies_GL_GLFW/**/*.lib
+!Progetto3D/dependencies_GL_GLFW/**/*.dll
+
+# ==============================================================================
+# Runtime ImGui e file di sistema Windows
+# ==============================================================================
+imgui.ini
+Thumbs.db
+Desktop.ini
+.DS_Store

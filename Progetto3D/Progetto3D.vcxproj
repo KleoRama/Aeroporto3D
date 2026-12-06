@@ -1,0 +1,264 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" DefaultTargets="Build">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{b0c42968-dba1-41f5-afbc-b639a76f5f09}</ProjectGuid>
+    <RootNamespace>Progetto3D</RootNamespace>
+    <ProjectName>Progetto3D</ProjectName>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <OutDir>$(ProjectDir)bin\$(Configuration)\</OutDir>
+    <IntDir>$(ProjectDir)obj\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>$(ProjectDir)include;$(ProjectDir);$(ProjectDir)src;$(ProjectDir)dependencies_GL_GLFW\include;$(ProjectDir)dependencies_GL_GLFW\ImGui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(ProjectDir)dependencies_GL_GLFW\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>glfw3.lib;opengl32.lib;assimp-vc142-mtd.lib;user32.lib;gdi32.lib;shell32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <PostBuildEvent>
+      <Command>copy /Y "$(ProjectDir)dependencies_GL_GLFW\bin\assimp-vc142-mtd.dll" "$(TargetDir)assimp-vc142-mtd.dll"</Command>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>$(ProjectDir)include;$(ProjectDir);$(ProjectDir)src;$(ProjectDir)dependencies_GL_GLFW\include;$(ProjectDir)dependencies_GL_GLFW\ImGui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(ProjectDir)dependencies_GL_GLFW\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>glfw3.lib;opengl32.lib;assimp-vc142-mt.lib;user32.lib;gdi32.lib;shell32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <PostBuildEvent>
+      <Command>copy /Y "$(ProjectDir)dependencies_GL_GLFW\bin\assimp-vc142-mt.dll" "$(TargetDir)assimp-vc142-mt.dll"</Command>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="include\AirportBuilder.h" />
+    <ClInclude Include="include\Camera.h" />
+    <ClInclude Include="include\CollisionSystem.h" />
+    <ClInclude Include="include\GeneraAmbiente.h" />
+    <ClInclude Include="include\Geometry.h" />
+    <ClInclude Include="include\GuiLayer.h" />
+    <ClInclude Include="include\Input.h" />
+    <ClInclude Include="include\InputController.h" />
+    <ClInclude Include="include\Material.h" />
+    <ClInclude Include="include\MeshData.h" />
+    <ClInclude Include="include\ObjLoader.h" />
+    <ClInclude Include="include\Picker.h" />
+    <ClInclude Include="include\Renderer.h" />
+    <ClInclude Include="include\Scene.h" />
+    <ClInclude Include="include\Shader.h" />
+    <ClInclude Include="include\ShaderMaker.h" />
+    <ClInclude Include="include\ShapeGenerator.h" />
+    <ClInclude Include="include\Skybox.h" />
+    <ClInclude Include="include\Texture2D.h" />
+    <ClInclude Include="include\TextureLibrary.h" />
+    <ClInclude Include="include\ViewportManager.h" />
+  </ItemGroup>
+  <ItemGroup>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="dependencies_GL_GLFW\glad.c" />
+    <ClCompile Include="dependencies_GL_GLFW\ImGui\imgui.cpp" />
+    <ClCompile Include="dependencies_GL_GLFW\ImGui\imgui_draw.cpp" />
+    <ClCompile Include="dependencies_GL_GLFW\ImGui\imgui_tables.cpp" />
+    <ClCompile Include="dependencies_GL_GLFW\ImGui\imgui_widgets.cpp" />
+    <ClCompile Include="dependencies_GL_GLFW\ImGui\imgui_impl_glfw.cpp" />
+    <ClCompile Include="dependencies_GL_GLFW\ImGui\imgui_impl_opengl3.cpp" />
+    <ClCompile Include="src\AirportBuilder.cpp" />
+    <ClCompile Include="src\Camera.cpp" />
+    <ClCompile Include="src\CollisionSystem.cpp" />
+    <ClCompile Include="src\GeneraAmbiente.cpp" />
+    <ClCompile Include="src\Geometry.cpp" />
+    <ClCompile Include="src\GuiLayer.cpp" />
+    <ClCompile Include="src\Input.cpp" />
+    <ClCompile Include="src\InputController.cpp" />
+    <ClCompile Include="src\main.cpp" />
+    <ClCompile Include="src\ObjLoader.cpp" />
+    <ClCompile Include="src\Picker.cpp" />
+    <ClCompile Include="src\Renderer.cpp" />
+    <ClCompile Include="src\Scene.cpp" />
+    <ClCompile Include="src\Shader.cpp" />
+    <ClCompile Include="src\ShaderMaker.cpp" />
+    <ClCompile Include="src\ShapeGenerator.cpp" />
+    <ClCompile Include="src\stb_impl.cpp" />
+    <ClCompile Include="src\Texture2D.cpp" />
+    <ClCompile Include="src\TextureLibrary.cpp" />
+    <ClCompile Include="src\ViewportManager.cpp" />
+  </ItemGroup>
+  <ItemGroup Label="BundledDependencies">
+    <None Include="dependencies_GL_GLFW\ImGui\imconfig.h" />
+    <None Include="dependencies_GL_GLFW\ImGui\imgui.h" />
+    <None Include="dependencies_GL_GLFW\ImGui\imgui_demo.cpp" />
+    <None Include="dependencies_GL_GLFW\ImGui\imgui_impl_glfw.h" />
+    <None Include="dependencies_GL_GLFW\ImGui\imgui_impl_opengl3.h" />
+    <None Include="dependencies_GL_GLFW\ImGui\imgui_impl_opengl3_loader.h" />
+    <None Include="dependencies_GL_GLFW\ImGui\imgui_internal.h" />
+    <None Include="dependencies_GL_GLFW\ImGui\imstb_rectpack.h" />
+    <None Include="dependencies_GL_GLFW\ImGui\imstb_textedit.h" />
+    <None Include="dependencies_GL_GLFW\ImGui\imstb_truetype.h" />
+    <None Include="dependencies_GL_GLFW\bin\assimp-vc142-mt.dll" />
+    <None Include="dependencies_GL_GLFW\bin\assimp-vc142-mtd.dll" />
+    <None Include="dependencies_GL_GLFW\include\GLFW\glfw3.h" />
+    <None Include="dependencies_GL_GLFW\include\GLFW\glfw3native.h" />
+    <None Include="dependencies_GL_GLFW\include\KHR\khrplatform.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\.editorconfig" />
+    <None Include="dependencies_GL_GLFW\include\assimp\Base64.hpp" />
+    <None Include="dependencies_GL_GLFW\include\assimp\BaseImporter.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\Bitmap.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\BlobIOSystem.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\ByteSwapper.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\ColladaMetaData.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\Compiler\poppack1.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\Compiler\pstdint.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\Compiler\pushpack1.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\CreateAnimMesh.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\DefaultIOStream.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\DefaultIOSystem.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\DefaultLogger.hpp" />
+    <None Include="dependencies_GL_GLFW\include\assimp\Exceptional.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\Exporter.hpp" />
+    <None Include="dependencies_GL_GLFW\include\assimp\GenericProperty.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\GltfMaterial.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\Hash.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\IOStream.hpp" />
+    <None Include="dependencies_GL_GLFW\include\assimp\IOStreamBuffer.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\IOSystem.hpp" />
+    <None Include="dependencies_GL_GLFW\include\assimp\Importer.hpp" />
+    <None Include="dependencies_GL_GLFW\include\assimp\LineSplitter.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\LogAux.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\LogStream.hpp" />
+    <None Include="dependencies_GL_GLFW\include\assimp\Logger.hpp" />
+    <None Include="dependencies_GL_GLFW\include\assimp\MathFunctions.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\MemoryIOWrapper.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\NullLogger.hpp" />
+    <None Include="dependencies_GL_GLFW\include\assimp\ObjMaterial.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\ParsingUtils.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\Profiler.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\ProgressHandler.hpp" />
+    <None Include="dependencies_GL_GLFW\include\assimp\RemoveComments.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\SGSpatialSort.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\SceneCombiner.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\SkeletonMeshBuilder.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\SmallVector.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\SmoothingGroups.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\SmoothingGroups.inl" />
+    <None Include="dependencies_GL_GLFW\include\assimp\SpatialSort.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\StandardShapes.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\StreamReader.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\StreamWriter.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\StringComparison.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\StringUtils.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\Subdivision.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\TinyFormatter.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\Vertex.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\XMLTools.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\XmlParser.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\ZipArchiveIOSystem.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\aabb.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\ai_assert.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\anim.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\camera.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\cexport.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\cfileio.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\cimport.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\color4.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\color4.inl" />
+    <None Include="dependencies_GL_GLFW\include\assimp\commonMetaData.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\config.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\config.h.in" />
+    <None Include="dependencies_GL_GLFW\include\assimp\defs.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\fast_atof.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\importerdesc.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\light.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\material.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\material.inl" />
+    <None Include="dependencies_GL_GLFW\include\assimp\matrix3x3.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\matrix3x3.inl" />
+    <None Include="dependencies_GL_GLFW\include\assimp\matrix4x4.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\matrix4x4.inl" />
+    <None Include="dependencies_GL_GLFW\include\assimp\mesh.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\metadata.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\pbrmaterial.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\port\AndroidJNI\AndroidJNIIOSystem.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\port\AndroidJNI\BundledAssetIOSystem.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\postprocess.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\qnan.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\quaternion.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\quaternion.inl" />
+    <None Include="dependencies_GL_GLFW\include\assimp\scene.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\texture.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\types.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\vector2.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\vector2.inl" />
+    <None Include="dependencies_GL_GLFW\include\assimp\vector3.h" />
+    <None Include="dependencies_GL_GLFW\include\assimp\vector3.inl" />
+    <None Include="dependencies_GL_GLFW\include\assimp\version.h" />
+    <None Include="dependencies_GL_GLFW\include\glad\glad.h" />
+    <None Include="dependencies_GL_GLFW\include\stb_image.h" />
+    <None Include="dependencies_GL_GLFW\lib\assimp-vc142-mt.lib" />
+    <None Include="dependencies_GL_GLFW\lib\assimp-vc142-mtd.lib" />
+    <None Include="dependencies_GL_GLFW\lib\glfw3.lib" />
+    <None Include="packages.config" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Import Project="..\packages\glm.1.0.3\build\native\glm.targets" Condition="Exists('..\packages\glm.1.0.3\build\native\glm.targets')" />
+  <Target Name="EnsureNuGetPackageBuildImports" BeforeTargets="PrepareForBuild">
+    <PropertyGroup>
+      <ErrorText>Questo progetto fa riferimento a uno o più pacchetti NuGet che non sono presenti in questo computer. Usare lo strumento di ripristino dei pacchetti NuGet per scaricarli. Per altre informazioni, vedere http://go.microsoft.com/fwlink/?LinkID=322105. Il file mancante è {0}.</ErrorText>
+    </PropertyGroup>
+    <Error Condition="!Exists('..\packages\glm.1.0.3\build\native\glm.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\glm.1.0.3\build\native\glm.targets'))" />
+  </Target>
+</Project>

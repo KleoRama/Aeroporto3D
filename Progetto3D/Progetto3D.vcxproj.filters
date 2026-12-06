@@ -1,0 +1,500 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" ToolsVersion="4.0">
+  <ItemGroup>
+    <Filter Include="Dipendenze" />
+    <Filter Include="Dipendenze\GLAD" />
+    <Filter Include="Dipendenze\ImGui" />
+    <Filter Include="Header Files" />
+    <Filter Include="Source Files" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="dependencies_GL_GLFW\glad.c">
+      <Filter>Dipendenze\GLAD</Filter>
+    </ClCompile>
+    <ClCompile Include="dependencies_GL_GLFW\ImGui\imgui.cpp">
+      <Filter>Dipendenze\ImGui</Filter>
+    </ClCompile>
+    <ClCompile Include="dependencies_GL_GLFW\ImGui\imgui_draw.cpp">
+      <Filter>Dipendenze\ImGui</Filter>
+    </ClCompile>
+    <ClCompile Include="dependencies_GL_GLFW\ImGui\imgui_tables.cpp">
+      <Filter>Dipendenze\ImGui</Filter>
+    </ClCompile>
+    <ClCompile Include="dependencies_GL_GLFW\ImGui\imgui_widgets.cpp">
+      <Filter>Dipendenze\ImGui</Filter>
+    </ClCompile>
+    <ClCompile Include="dependencies_GL_GLFW\ImGui\imgui_impl_glfw.cpp">
+      <Filter>Dipendenze\ImGui</Filter>
+    </ClCompile>
+    <ClCompile Include="dependencies_GL_GLFW\ImGui\imgui_impl_opengl3.cpp">
+      <Filter>Dipendenze\ImGui</Filter>
+    </ClCompile>
+    <ClCompile Include="src\AirportBuilder.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Camera.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\CollisionSystem.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\GeneraAmbiente.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Geometry.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\GuiLayer.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Input.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\InputController.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\main.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ObjLoader.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Picker.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Renderer.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Scene.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Shader.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ShaderMaker.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ShapeGenerator.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\stb_impl.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Texture2D.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\TextureLibrary.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ViewportManager.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="Dipendenze\Risorse" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="dependencies_GL_GLFW\ImGui\imconfig.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\ImGui\imgui.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\ImGui\imgui_demo.cpp">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\ImGui\imgui_impl_glfw.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\ImGui\imgui_impl_opengl3.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\ImGui\imgui_impl_opengl3_loader.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\ImGui\imgui_internal.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\ImGui\imstb_rectpack.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\ImGui\imstb_textedit.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\ImGui\imstb_truetype.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\bin\assimp-vc142-mt.dll">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\bin\assimp-vc142-mtd.dll">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\GLFW\glfw3.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\GLFW\glfw3native.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\KHR\khrplatform.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\.editorconfig">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\Base64.hpp">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\BaseImporter.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\Bitmap.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\BlobIOSystem.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\ByteSwapper.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\ColladaMetaData.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\Compiler\poppack1.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\Compiler\pstdint.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\Compiler\pushpack1.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\CreateAnimMesh.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\DefaultIOStream.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\DefaultIOSystem.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\DefaultLogger.hpp">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\Exceptional.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\Exporter.hpp">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\GenericProperty.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\GltfMaterial.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\Hash.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\IOStream.hpp">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\IOStreamBuffer.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\IOSystem.hpp">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\Importer.hpp">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\LineSplitter.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\LogAux.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\LogStream.hpp">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\Logger.hpp">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\MathFunctions.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\MemoryIOWrapper.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\NullLogger.hpp">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\ObjMaterial.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\ParsingUtils.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\Profiler.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\ProgressHandler.hpp">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\RemoveComments.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\SGSpatialSort.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\SceneCombiner.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\SkeletonMeshBuilder.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\SmallVector.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\SmoothingGroups.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\SmoothingGroups.inl">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\SpatialSort.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\StandardShapes.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\StreamReader.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\StreamWriter.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\StringComparison.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\StringUtils.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\Subdivision.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\TinyFormatter.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\Vertex.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\XMLTools.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\XmlParser.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\ZipArchiveIOSystem.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\aabb.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\ai_assert.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\anim.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\camera.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\cexport.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\cfileio.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\cimport.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\color4.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\color4.inl">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\commonMetaData.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\config.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\config.h.in">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\defs.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\fast_atof.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\importerdesc.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\light.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\material.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\material.inl">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\matrix3x3.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\matrix3x3.inl">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\matrix4x4.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\matrix4x4.inl">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\mesh.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\metadata.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\pbrmaterial.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\port\AndroidJNI\AndroidJNIIOSystem.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\port\AndroidJNI\BundledAssetIOSystem.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\postprocess.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\qnan.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\quaternion.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\quaternion.inl">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\scene.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\texture.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\types.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\vector2.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\vector2.inl">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\vector3.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\vector3.inl">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\assimp\version.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\glad\glad.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\include\stb_image.h">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\lib\assimp-vc142-mt.lib">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\lib\assimp-vc142-mtd.lib">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="dependencies_GL_GLFW\lib\glfw3.lib">
+      <Filter>Dipendenze\Risorse</Filter>
+    </None>
+    <None Include="packages.config" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="include\AirportBuilder.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Camera.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\CollisionSystem.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\GeneraAmbiente.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Geometry.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\GuiLayer.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Input.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\InputController.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Material.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\MeshData.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\ObjLoader.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Picker.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Renderer.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Scene.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Shader.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\ShaderMaker.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\ShapeGenerator.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Skybox.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\Texture2D.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\TextureLibrary.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\ViewportManager.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+  </ItemGroup>
+</Project>
