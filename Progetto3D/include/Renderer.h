@@ -34,7 +34,7 @@ public:
 
     void resetDefaults() {
         // Luce 1: Sole diurno (coerente con la direzione del sole nella skybox).
-        lights_[0].position = glm::vec3(58.0f, 65.0f, 68.0f);
+        lights_[0].position = glm::vec3(85.0f, 95.0f, 95.0f);
         lights_[0].color = glm::vec3(1.0f, 0.97f, 0.91f);
         lights_[0].ambientIntensity = 0.24f;
         lights_[0].diffuseIntensity = 0.76f;
@@ -42,7 +42,7 @@ public:
         lights_[0].enabled = true;
 
         // Luce 2: Faro mobile da piazzale/hangar (regolabile indipendentemente via GUI X/Y/Z).
-        lights_[1].position = glm::vec3(-40.5f, 6.0f, -10.5f);
+        lights_[1].position = glm::vec3(-58.5f, 6.2f, -6.5f);
         lights_[1].color = glm::vec3(0.84f, 0.93f, 1.0f);
         lights_[1].ambientIntensity = 0.08f;
         lights_[1].diffuseIntensity = 0.68f;

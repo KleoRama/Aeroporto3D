@@ -8,7 +8,7 @@ glm::mat4 Camera::view() const {
 }
 
 glm::mat4 Camera::projection(float aspect) const {
-    return glm::perspective(glm::radians(fovDegrees), aspect, 0.1f, 600.0f);
+    return glm::perspective(glm::radians(fovDegrees), aspect, 0.1f, 900.0f);
 }
 
 void Camera::orbit(float horizontal, float vertical) {
@@ -26,7 +26,7 @@ void Camera::orbit(float horizontal, float vertical) {
 
 void Camera::zoom(float amount) {
     glm::vec3 offset = position - target;
-    float distance = std::clamp(glm::length(offset) + amount, 3.0f, 220.0f);
+    float distance = std::clamp(glm::length(offset) + amount, 3.0f, 320.0f);
     position = target + glm::normalize(offset) * distance;
 }
 
