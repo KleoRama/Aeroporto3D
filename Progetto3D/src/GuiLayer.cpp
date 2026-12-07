@@ -232,9 +232,9 @@ void GuiLayer::drawVisitAndRenderingTab(Renderer& renderer,
     ImGui::SeparatorText("Sorgente Luminosa 1 (Sole)");
     LightSource& l1 = renderer.light(0);
     ImGui::Checkbox("Attiva Luce 1", &l1.enabled);
-    ImGui::SliderFloat("Luce 1 - X", &l1.position.x, -60.0f, 60.0f, "%.1f");
-    ImGui::SliderFloat("Luce 1 - Y", &l1.position.y, 2.0f, 65.0f, "%.1f");
-    ImGui::SliderFloat("Luce 1 - Z", &l1.position.z, -60.0f, 60.0f, "%.1f");
+    ImGui::SliderFloat("Luce 1 - X", &l1.position.x, -95.0f, 95.0f, "%.1f");
+    ImGui::SliderFloat("Luce 1 - Y", &l1.position.y, 2.0f, 95.0f, "%.1f");
+    ImGui::SliderFloat("Luce 1 - Z", &l1.position.z, -95.0f, 95.0f, "%.1f");
     if (ImGui::TreeNode("Parametri avanzati Luce 1")) {
         ImGui::ColorEdit3("Colore##L1", &l1.color.x);
         ImGui::SliderFloat("Ambientale##L1", &l1.ambientIntensity, 0.0f, 0.6f);
@@ -249,11 +249,11 @@ void GuiLayer::drawVisitAndRenderingTab(Renderer& renderer,
     ImGui::SeparatorText("Sorgente Luminosa 2 (Faro mobile)");
     LightSource& l2 = renderer.light(1);
     ImGui::Checkbox("Attiva Luce 2", &l2.enabled);
-    ImGui::SliderFloat("Luce 2 - X", &l2.position.x, -38.0f, 38.0f, "%.2f");
-    ImGui::SliderFloat("Luce 2 - Y", &l2.position.y, 0.5f, 22.0f, "%.2f");
-    ImGui::SliderFloat("Luce 2 - Z", &l2.position.z, -38.0f, 38.0f, "%.2f");
+    ImGui::SliderFloat("Luce 2 - X", &l2.position.x, -66.0f, 66.0f, "%.2f");
+    ImGui::SliderFloat("Luce 2 - Y", &l2.position.y, 0.5f, 28.0f, "%.2f");
+    ImGui::SliderFloat("Luce 2 - Z", &l2.position.z, -56.0f, 40.0f, "%.2f");
     if (ImGui::Button("Centra Luce 2 sulla Vetrina Hangar")) {
-        l2.position = glm::vec3(-16.0f, 3.8f, -10.5f);
+        l2.position = glm::vec3(-42.5f, 4.2f, -9.5f);
         l2.enabled = true;
     }
     if (ImGui::TreeNode("Parametri avanzati Luce 2")) {

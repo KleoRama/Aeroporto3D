@@ -197,7 +197,7 @@ void InputController::update(GLFWwindow* window, Camera& camera, Scene& scene,
             // B. Spostamento sul piano XZ indipendente dal framerate (delta time) + collisioni.
             const bool sprint = (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS) ||
                                 (glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS);
-            const float speed = sprint ? 11.0f : 6.2f;
+            const float speed = sprint ? 15.5f : 7.2f;
             const float step = speed * dt;
 
             float forward = 0.0f, right = 0.0f;

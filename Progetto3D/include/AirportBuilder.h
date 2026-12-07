@@ -20,8 +20,9 @@ struct AirportGeometries {
     std::size_t cone = 0;
 };
 
-// Costruisce la scena completa dell'Aeroporto Regionale (Terminal, Piazzale,
-// Hangar aperto, Torre di controllo, Pista, Oggetti composti e Slot OBJ).
+// Costruisce la scena completa dell'Aeroporto Regionale ampliato
+// (Grande Terminal con 3 Gate, Piazzale esteso con 4 piazzole aerei + eliporto,
+// Hangar aperto, Torre di controllo ATC, Pista, Oggetti composti e Slot OBJ).
 class AirportBuilder {
 public:
     // Costruisce tutti gli elementi dell'aeroporto e configura il perimetro di collisione.
@@ -34,9 +35,25 @@ public:
     // 2=Hangar/Vetrina Shading, 3=Torre di controllo).
     static void applyViewpointPreset(Camera& camera, int presetIndex, float eyeHeight = 1.75f);
 
-    // Helper robusto per caricare un modello OBJ in uno slot: se il file esiste
-    // viene caricato con materiali MTL e collisione AABB automatica; altrimenti
-    // restituisce false senza terminare l'applicazione.
+    // Carica un modello OBJ (o formati Assimp) in uno slot appoggiandolo
+    // automaticamente al suolo (groundY) tramite calcolo del bounding box.
+    // Restituisce l'ID dell'Object creato, oppure static_cast<std::size_t>(-1) se assente.
+    static std::size_t loadObjSlotOnGround(Scene& scene,
+                                           TextureLibrary& textures,
+                                           const std::string& path,
+                                           const glm::vec3& groundPosition,
+                                           const glm::vec3& rotationDeg,
+                                           float targetMaxSpan,
+                                           const std::string& displayName = "");
+
+    // Posiziona (e appoggia esattamente a groundPosition.y) un Object gia' caricato/duplicato.
+    static void placeObjectOnGround(Scene& scene,
+                                    std::size_t objectId,
+                                    const glm::vec3& groundPosition,
+                                    const glm::vec3& rotationDeg,
+                                    float uniformScale);
+
+    // Wrapper di compatibilita' booleano.
     static bool loadObjSlot(Scene& scene,
                             TextureLibrary& textures,
                             const std::string& path,
