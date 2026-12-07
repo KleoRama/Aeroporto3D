@@ -1020,31 +1020,6 @@ std::size_t AirportBuilder::loadObjSlotOnGround(Scene& scene,
     return kInvalid;
 }
 
-bool AirportBuilder::loadObjSlot(Scene& scene,
-                                 TextureLibrary& textures,
-                                 const std::string& path,
-                                 const glm::vec3& position,
-                                 const glm::vec3& rotationDeg,
-                                 const glm::vec3& scale,
-                                 const std::string& displayName) {
-    if (!std::filesystem::exists(path)) return false;
-    try {
-        const std::size_t before = scene.objectCount();
-        ObjLoader::loadInto(scene, textures, path, true);
-        if (scene.objectCount() > before) {
-            Object& obj = scene.object(before);
-            if (!displayName.empty()) obj.name = displayName;
-            obj.collidable = true;
-            obj.colliderPerPart = false;
-            obj.setTRS(position, rotationDeg, scale);
-            return true;
-        }
-    } catch (const std::exception& e) {
-        std::cerr << "[OBJ] Impossibile caricare " << path << ": " << e.what() << '\n';
-    }
-    return false;
-}
-
 void AirportBuilder::build(Scene& scene,
                            TextureLibrary& textures,
                            CollisionSystem& collisions,

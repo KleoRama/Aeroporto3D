@@ -52,13 +52,4 @@ public:
                                     const glm::vec3& groundPosition,
                                     const glm::vec3& rotationDeg,
                                     float uniformScale);
-
-    // Wrapper di compatibilita' booleano.
-    static bool loadObjSlot(Scene& scene,
-                            TextureLibrary& textures,
-                            const std::string& path,
-                            const glm::vec3& position,
-                            const glm::vec3& rotationDeg,
-                            const glm::vec3& scale,
-                            const std::string& displayName = "");
 };
