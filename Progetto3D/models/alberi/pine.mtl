@@ -1,0 +1,33 @@
+# Blender 5.3.0 MTL File: 'pine.blend'
+# www.blender.org
+
+newmtl Bark_Branch_Mat
+Ns 12.000000
+Ka 1.000000 1.000000 1.000000
+Kd 1.000000 1.000000 1.000000
+Ks 0.100000 0.100000 0.100000
+Ke 0.000000 0.000000 0.000000
+Ni 1.450000
+illum 2
+map_Kd Bark_Color.png
+
+newmtl Cap_Branch_Mat
+Ns 12.000000
+Ka 1.000000 1.000000 1.000000
+Kd 1.000000 1.000000 1.000000
+Ks 0.100000 0.100000 0.100000
+Ke 0.000000 0.000000 0.000000
+Ni 1.450000
+illum 2
+map_Kd Cap_Color.png
+
+newmtl conifer_macedonian_pine_Leaf_Mat
+Ns 14.000000
+Ka 1.000000 1.000000 1.000000
+Kd 1.000000 1.000000 1.000000
+Ks 0.120000 0.120000 0.120000
+Ke 0.000000 0.000000 0.000000
+Ni 1.450000
+illum 2
+map_Kd conifer_macedonian_pine_Color.png
+map_d conifer_macedonian_pine_Color.png

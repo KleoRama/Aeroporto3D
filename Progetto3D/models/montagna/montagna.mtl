@@ -1,0 +1,22 @@
+# Blender 5.3.0 MTL File: 'None'
+# Materiali naturali per montagne: A = verde prato/bosco scuro, B = roccia/pendii naturali
+
+newmtl A
+Ns 6.000000
+Ka 1.000000 1.000000 1.000000
+Kd 0.165000 0.285000 0.125000
+Ks 0.020000 0.020000 0.020000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+
+newmtl B
+Ns 8.000000
+Ka 1.000000 1.000000 1.000000
+Kd 0.260000 0.295000 0.245000
+Ks 0.040000 0.040000 0.040000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2

@@ -1,0 +1,32 @@
+# Blender 5.3.0 MTL File: 'OAK+tree.blend'
+# www.blender.org
+
+newmtl Leaf_Oak
+Ns 385.600067
+Ka 1.000000 1.000000 1.000000
+Ks 0.360000 0.360000 0.360000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+illum 2
+map_Kd Leaf Texture Oak.png
+map_d Leaf Texture Oak.png
+
+newmtl Leaf_Oak2
+Ns 385.600067
+Ka 1.000000 1.000000 1.000000
+Ks 0.460000 0.460000 0.460000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+illum 2
+map_Kd Leaf Texture Oak2.png
+map_d Leaf Texture Oak2.png
+
+newmtl Wood_-_Bark
+Ns 0.000000
+Ka 1.000000 1.000000 1.000000
+Ks 0.380000 0.380000 0.380000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd bark_willow_02_diff_2k.jpg

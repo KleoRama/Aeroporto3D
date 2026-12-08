@@ -111,7 +111,8 @@ int main() {
             glfwGetFramebufferSize(window, &width, &height);
             if (width < 2 || height < 2) continue;
 
-            // Aggiorna dinamicamente gli AABB se in modalita' Editor gli oggetti sono stati modificati.
+            // Aggiorna animazioni leggere (radar Torre ATC) e gli AABB di collisione.
+            AirportBuilder::updateAnimations(scene, dt);
             collisions.rebuildFromScene(scene);
 
             VisitHudState hudState;

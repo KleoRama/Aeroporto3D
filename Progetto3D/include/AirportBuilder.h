@@ -35,6 +35,9 @@ public:
     // 2=Hangar/Vetrina Shading, 3=Torre di controllo).
     static void applyViewpointPreset(Camera& camera, int presetIndex, float eyeHeight = 1.75f);
 
+    // Aggiorna le animazioni leggere della scena (es. antenna radar Torre ATC) in base a dt.
+    static void updateAnimations(Scene& scene, float dt);
+
     // Carica un modello OBJ (o formati Assimp) in uno slot appoggiandolo
     // automaticamente al suolo (groundY) tramite calcolo del bounding box.
     // Restituisce l'ID dell'Object creato, oppure static_cast<std::size_t>(-1) se assente.

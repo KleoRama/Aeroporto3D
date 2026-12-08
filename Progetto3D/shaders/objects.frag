@@ -69,11 +69,13 @@ void main()
 
     base.rgb *= uDiffuseColor;
 
-    // B. Campionamento texture 2D con supporto al tiling UV.
+    // B. Campionamento texture 2D con supporto al tiling UV e ritaglio alpha (es. foglie/aghi PNG).
     if (uUseTexture != 0)
     {
         vec2 uv = vUV * uUvTiling;
         vec4 texColor = texture(uDiffuseTexture, uv);
+        if (texColor.a < 0.06)
+            discard;
         base *= texColor;
     }
 
