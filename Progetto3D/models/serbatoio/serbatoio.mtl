@@ -1,0 +1,9 @@
+# Materiale serbatoio carburante avio (collegato a Tank_low_DefaultMaterial_BaseColor.png)
+newmtl TankMaterial
+Ka 0.250000 0.250000 0.250000
+Kd 1.000000 1.000000 1.000000
+Ks 0.450000 0.450000 0.450000
+Ns 64.000000
+d 1.000000
+illum 2
+map_Kd Tank_low_DefaultMaterial_BaseColor.png

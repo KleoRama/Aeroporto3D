@@ -12,11 +12,64 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <vector>
 
 namespace {
 
 // Limite prudenziale per evitare blocchi/freeze in Debug su file OBJ enormi (> 50 MB).
 constexpr std::uintmax_t kMaxSafeObjBytes = 50ull * 1024ull * 1024ull;
+
+struct ObjPlacement {
+    glm::vec3 pos;
+    float rotY = 0.0f;
+    float span = 1.0f;
+    bool collidable = true;
+    bool excludeFromAutoFit = false;
+    std::string customName; // se vuoto usa "<baseName> <indice> (OBJ)"
+};
+
+// Carica un modello OBJ UNA sola volta in GPU e lo replica su tutte le posizioni richieste.
+std::vector<std::size_t> spawnObjInstances(Scene& scene, TextureLibrary& textures,
+                                           const std::string& path,
+                                           const std::string& baseName,
+                                           const std::vector<ObjPlacement>& placements) {
+    std::vector<std::size_t> ids;
+    if (path.empty() || placements.empty() || !std::filesystem::exists(path)) return ids;
+
+    constexpr std::size_t kInvalid = static_cast<std::size_t>(-1);
+    const auto makeName = [&](std::size_t idx) {
+        return placements[idx].customName.empty()
+            ? (baseName + " " + std::to_string(idx + 1) + " (OBJ)")
+            : placements[idx].customName;
+    };
+
+    const std::size_t baseId = AirportBuilder::loadObjSlotOnGround(
+        scene, textures, path, placements[0].pos,
+        glm::vec3(0.0f, placements[0].rotY, 0.0f), placements[0].span, makeName(0));
+    if (baseId == kInvalid) return ids;
+
+    auto configure = [&](std::size_t id, std::size_t idx) {
+        Object& obj = scene.object(id);
+        obj.name = makeName(idx);
+        obj.collidable = placements[idx].collidable;
+        obj.colliderPerPart = false;
+        obj.selectable = true;
+        obj.excludeFromAutoFit = placements[idx].excludeFromAutoFit;
+    };
+    configure(baseId, 0);
+    ids.push_back(baseId);
+
+    for (std::size_t i = 1; i < placements.size(); ++i) {
+        const std::size_t copyId = scene.duplicateObject(baseId);
+        configure(copyId, i);
+        AirportBuilder::placeObjectOnGround(
+            scene, copyId, placements[i].pos,
+            glm::vec3(0.0f, placements[i].rotY, 0.0f),
+            placements[i].span * 0.5f);
+        ids.push_back(copyId);
+    }
+    return ids;
+}
 
 // Caricamento sicuro di una texture: non interrompe mai l'avvio se il file manca.
 std::shared_ptr<Texture2D> loadTextureSafe(TextureLibrary& textures,
@@ -98,6 +151,49 @@ Instance& addShapePart(Scene& scene, std::size_t objectId, std::size_t geomId,
     return part;
 }
 
+// Helper compatto per aggiungere parti sullo stesso Object senza ripetere scene, id e geometrie.
+struct PartBuilder {
+    Scene& scene;
+    std::size_t objId;
+    const AirportGeometries& g;
+
+    Instance& box(const std::string& name, const glm::vec3& pos, const glm::vec3& size,
+                  const glm::vec3& diff, float spec = 0.25f, float shin = 24.0f,
+                  bool col = true, const glm::vec3& rot = glm::vec3(0.0f)) const {
+        return addBoxPart(scene, objId, g.cube, name, pos, size, diff, glm::vec3(spec), shin, nullptr, glm::vec2(1.0f), col, rot);
+    }
+    Instance& texBox(const std::string& name, const glm::vec3& pos, const glm::vec3& size,
+                     std::shared_ptr<Texture2D> tex, const glm::vec2& uv,
+                     const glm::vec3& fallbackDiff = glm::vec3(1.0f),
+                     float spec = 0.22f, float shin = 24.0f, bool col = true,
+                     const glm::vec3& rot = glm::vec3(0.0f)) const {
+        return addBoxPart(scene, objId, g.cube, name, pos, size, tex ? glm::vec3(1.0f) : fallbackDiff,
+                          glm::vec3(spec), shin, std::move(tex), uv, col, rot);
+    }
+    Instance& tintedTexBox(const std::string& name, const glm::vec3& pos, const glm::vec3& size,
+                           std::shared_ptr<Texture2D> tex, const glm::vec2& uv,
+                           const glm::vec3& tint, const glm::vec3& fallbackDiff,
+                           float spec = 0.22f, float shin = 24.0f, bool col = true,
+                           const glm::vec3& rot = glm::vec3(0.0f)) const {
+        return addBoxPart(scene, objId, g.cube, name, pos, size, tex ? tint : fallbackDiff,
+                          glm::vec3(spec), shin, std::move(tex), uv, col, rot);
+    }
+    Instance& shape(std::size_t geom, const std::string& name, const glm::vec3& pos,
+                    const glm::vec3& scale, const glm::vec3& diff,
+                    float spec = 0.45f, float shin = 32.0f, bool col = true,
+                    const glm::vec3& rot = glm::vec3(0.0f),
+                    std::shared_ptr<Texture2D> tex = nullptr,
+                    const glm::vec2& uv = glm::vec2(1.0f)) const {
+        return addShapePart(scene, objId, geom, name, pos, rot, scale, diff, glm::vec3(spec), shin, std::move(tex), uv, col);
+    }
+    Instance& lamp(const std::string& name, const glm::vec3& pos, const glm::vec3& size,
+                   const glm::vec3& color = glm::vec3(1.0f, 0.97f, 0.90f)) const {
+        Instance& inst = addBoxPart(scene, objId, g.cube, name, pos, size, color, glm::vec3(0.0f), 1.0f, nullptr, glm::vec2(1.0f), false);
+        inst.material.lighting = false;
+        return inst;
+    }
+};
+
 // Calcola il minimo Y in coordinate mondo di tutte le parti visibili di un Object.
 bool computeObjectWorldMinY(const Scene& scene, std::size_t objectId, float& outMinY) {
     if (objectId >= scene.objectCount()) return false;
@@ -126,25 +222,13 @@ bool computeObjectWorldMinY(const Scene& scene, std::size_t objectId, float& out
 }
 
 // Aggiunge la segnaletica gialla e rossa per una piazzola di parcheggio aereo in scala reale.
-void addStandMarkings(Scene& scene, std::size_t objectId, std::size_t cubeGeom,
-                      const std::string& label, const glm::vec3& center, float width, float depth) {
-    const glm::vec3 yellow(0.95f, 0.76f, 0.12f);
-    const glm::vec3 redSafety(0.85f, 0.20f, 0.16f);
+void addStandMarkings(const PartBuilder& b, const std::string& label, const glm::vec3& c, float w, float d) {
+    const glm::vec3 yellow(0.95f, 0.76f, 0.12f), red(0.85f, 0.20f, 0.16f);
     const float y = 0.012f;
-
-    addBoxPart(scene, objectId, cubeGeom, label + " Linea Guida",
-               glm::vec3(center.x, y, center.z - 2.0f), glm::vec3(0.34f, 0.02f, depth + 6.0f),
-               yellow, glm::vec3(0.15f), 16.0f, nullptr, glm::vec2(1.0f), false);
-    addBoxPart(scene, objectId, cubeGeom, label + " Barra Stop",
-               glm::vec3(center.x, y, center.z + depth * 0.38f), glm::vec3(4.8f, 0.02f, 0.38f),
-               yellow, glm::vec3(0.15f), 16.0f, nullptr, glm::vec2(1.0f), false);
-
-    addBoxPart(scene, objectId, cubeGeom, label + " Bordo Ovest",
-               glm::vec3(center.x - width * 0.5f, y, center.z), glm::vec3(0.22f, 0.02f, depth),
-               redSafety, glm::vec3(0.12f), 16.0f, nullptr, glm::vec2(1.0f), false);
-    addBoxPart(scene, objectId, cubeGeom, label + " Bordo Est",
-               glm::vec3(center.x + width * 0.5f, y, center.z), glm::vec3(0.22f, 0.02f, depth),
-               redSafety, glm::vec3(0.12f), 16.0f, nullptr, glm::vec2(1.0f), false);
+    b.box(label + " Linea Guida", {c.x, y, c.z - 2.0f},     {0.34f, 0.02f, d + 6.0f}, yellow, 0.15f, 16, false);
+    b.box(label + " Barra Stop",  {c.x, y, c.z + d * 0.38f},{4.8f,  0.02f, 0.38f},    yellow, 0.15f, 16, false);
+    b.box(label + " Bordo Ovest", {c.x - w * 0.5f, y, c.z}, {0.22f, 0.02f, d},        red,    0.12f, 16, false);
+    b.box(label + " Bordo Est",   {c.x + w * 0.5f, y, c.z}, {0.22f, 0.02f, d},        red,    0.12f, 16, false);
 }
 
 // =============================================================================
@@ -158,205 +242,97 @@ void buildGroundAndRunway(Scene& scene, const AirportGeometries& g,
     {
         const std::size_t id = scene.addObject("Prato Aeroportuale");
         Object& obj = scene.object(id);
-        obj.collidable = false;
-        obj.selectable = false;
-        obj.excludeFromAutoFit = true;
-
-        Instance& p = addShapePart(
-            scene, id, g.plane, "Erba",
-            glm::vec3(0.0f, -0.06f, -30.0f), glm::vec3(0.0f), glm::vec3(760.0f, 1.0f, 660.0f),
-            grassTex ? glm::vec3(1.0f) : glm::vec3(0.30f, 0.52f, 0.24f),
-            glm::vec3(0.05f), 8.0f, grassTex, glm::vec2(76.0f, 66.0f), false);
-        p.selectable = false;
+        obj.collidable = false; obj.selectable = false; obj.excludeFromAutoFit = true;
+        PartBuilder b{scene, id, g};
+        b.shape(g.plane, "Erba", {0, -0.06f, -30}, {760, 1, 660},
+                grassTex ? glm::vec3(1.0f) : glm::vec3(0.30f, 0.52f, 0.24f), 0.05f, 8, false, {}, grassTex, {76, 66}).selectable = false;
     }
 
     // Grande Piazzale Apron asfaltato (184m x 124m: X in [-92, +92], Z in [-78, +46]).
     {
         const std::size_t id = scene.addObject("Piazzale Apron");
         Object& obj = scene.object(id);
-        obj.collidable = false;
-        obj.selectable = false;
-        obj.excludeFromAutoFit = true;
+        obj.collidable = false; obj.selectable = false; obj.excludeFromAutoFit = true;
+        PartBuilder b{scene, id, g};
 
-        Instance& p = addShapePart(
-            scene, id, g.plane, "Asfalto Piazzale",
-            glm::vec3(0.0f, 0.0f, -16.0f), glm::vec3(0.0f), glm::vec3(184.0f, 1.0f, 124.0f),
-            apronTex ? glm::vec3(1.0f) : glm::vec3(0.24f, 0.25f, 0.27f),
-            glm::vec3(0.14f), 18.0f, apronTex, glm::vec2(32.0f, 22.0f), false);
-        p.selectable = false;
+        b.shape(g.plane, "Asfalto Piazzale", {0, 0, -16}, {184, 1, 124},
+                apronTex ? glm::vec3(1.0f) : glm::vec3(0.24f, 0.25f, 0.27f), 0.14f, 18, false, {}, apronTex, {32, 22}).selectable = false;
 
-        const glm::vec3 yellow(0.95f, 0.76f, 0.12f);
-        const glm::vec3 whitePaint(0.94f, 0.95f, 0.96f);
-
-        // Taxiway principale Est-Ovest (Z = -52).
-        addBoxPart(scene, id, g.cube, "Taxiway Principale Est-Ovest",
-                   glm::vec3(0.0f, 0.012f, -52.0f), glm::vec3(168.0f, 0.02f, 0.42f),
-                   yellow, glm::vec3(0.15f), 16.0f, nullptr, glm::vec2(1.0f), false);
-
-        // Raccordi taxiway verso il lato Sud del circuito pista (da Z=-52 fino a Z=-90).
-        addBoxPart(scene, id, g.cube, "Raccordo Pista Ovest",
-                   glm::vec3(-40.0f, 0.015f, -71.0f), glm::vec3(0.42f, 0.02f, 38.0f),
-                   yellow, glm::vec3(0.15f), 16.0f, nullptr, glm::vec2(1.0f), false);
-        addBoxPart(scene, id, g.cube, "Raccordo Pista Est",
-                   glm::vec3(40.0f, 0.015f, -71.0f), glm::vec3(0.42f, 0.02f, 38.0f),
-                   yellow, glm::vec3(0.15f), 16.0f, nullptr, glm::vec2(1.0f), false);
-
-        // Linea di raccordo verso il Grande Hangar (Ovest).
-        addBoxPart(scene, id, g.cube, "Linea Guida Hangar",
-                   glm::vec3(-50.0f, 0.012f, -19.0f), glm::vec3(22.0f, 0.02f, 0.36f),
-                   yellow, glm::vec3(0.15f), 16.0f, nullptr, glm::vec2(1.0f), false);
-
-        // Corsia sicurezza pedonale / mezzi davanti al Terminal (Z = +16.5).
-        addBoxPart(scene, id, g.cube, "Linea Sicurezza Terminal",
-                   glm::vec3(0.0f, 0.012f, 16.5f), glm::vec3(84.0f, 0.02f, 0.32f),
-                   whitePaint, glm::vec3(0.15f), 16.0f, nullptr, glm::vec2(1.0f), false);
+        const glm::vec3 yellow(0.95f, 0.76f, 0.12f), whitePaint(0.94f, 0.95f, 0.96f);
+        b.box("Taxiway Principale Est-Ovest", {  0, 0.012f, -52},   {168, 0.02f, 0.42f}, yellow, 0.15f, 16, false);
+        b.box("Raccordo Pista Ovest",         {-40, 0.015f, -71},   {0.42f, 0.02f, 38},  yellow, 0.15f, 16, false);
+        b.box("Raccordo Pista Est",           { 40, 0.015f, -71},   {0.42f, 0.02f, 38},  yellow, 0.15f, 16, false);
+        b.box("Linea Guida Hangar",           {-50, 0.012f, -19},   {22, 0.02f, 0.36f},  yellow, 0.15f, 16, false);
+        b.box("Linea Sicurezza Terminal",     {  0, 0.012f,  16.5f},{84, 0.02f, 0.32f},  whitePaint, 0.15f, 16, false);
 
         // 3 Grandi Stand in scala reale davanti ai 3 Gate del Terminal (spaziatura 34m!).
-        addStandMarkings(scene, id, g.cube, "Stand Gate A1", glm::vec3(-34.0f, 0.0f, -6.0f), 30.0f, 34.0f);
-        addStandMarkings(scene, id, g.cube, "Stand Gate A2", glm::vec3(  0.0f, 0.0f, -7.0f), 30.0f, 34.0f);
-        addStandMarkings(scene, id, g.cube, "Stand Gate A3", glm::vec3( 34.0f, 0.0f, -6.0f), 30.0f, 34.0f);
+        addStandMarkings(b, "Stand Gate A1", {-34, 0, -6}, 30, 34);
+        addStandMarkings(b, "Stand Gate A2", {  0, 0, -7}, 30, 34);
+        addStandMarkings(b, "Stand Gate A3", { 34, 0, -6}, 30, 34);
 
         // Piazzola Eliporto dedicata sul lato Est (X = +68, Z = -6) 24m x 24m con 'H' bianca.
-        const glm::vec3 heliCenter(68.0f, 0.012f, -6.0f);
-        addBoxPart(scene, id, g.cube, "Eliporto Bordo Nord",
-                   heliCenter + glm::vec3(0.0f, 0.0f, -12.0f), glm::vec3(24.4f, 0.02f, 0.44f),
-                   yellow, glm::vec3(0.15f), 16.0f, nullptr, glm::vec2(1.0f), false);
-        addBoxPart(scene, id, g.cube, "Eliporto Bordo Sud",
-                   heliCenter + glm::vec3(0.0f, 0.0f, 12.0f), glm::vec3(24.4f, 0.02f, 0.44f),
-                   yellow, glm::vec3(0.15f), 16.0f, nullptr, glm::vec2(1.0f), false);
-        addBoxPart(scene, id, g.cube, "Eliporto Bordo Ovest",
-                   heliCenter + glm::vec3(-12.0f, 0.0f, 0.0f), glm::vec3(0.44f, 0.02f, 24.4f),
-                   yellow, glm::vec3(0.15f), 16.0f, nullptr, glm::vec2(1.0f), false);
-        addBoxPart(scene, id, g.cube, "Eliporto Bordo Est",
-                   heliCenter + glm::vec3(12.0f, 0.0f, 0.0f), glm::vec3(0.44f, 0.02f, 24.4f),
-                   yellow, glm::vec3(0.15f), 16.0f, nullptr, glm::vec2(1.0f), false);
-        addBoxPart(scene, id, g.cube, "Eliporto H Sinistra",
-                   heliCenter + glm::vec3(-2.8f, 0.002f, 0.0f), glm::vec3(0.95f, 0.02f, 10.2f),
-                   whitePaint, glm::vec3(0.15f), 16.0f, nullptr, glm::vec2(1.0f), false);
-        addBoxPart(scene, id, g.cube, "Eliporto H Destra",
-                   heliCenter + glm::vec3(2.8f, 0.002f, 0.0f), glm::vec3(0.95f, 0.02f, 10.2f),
-                   whitePaint, glm::vec3(0.15f), 16.0f, nullptr, glm::vec2(1.0f), false);
-        addBoxPart(scene, id, g.cube, "Eliporto H Traversa",
-                   heliCenter + glm::vec3(0.0f, 0.002f, 0.0f), glm::vec3(6.4f, 0.02f, 0.95f),
-                   whitePaint, glm::vec3(0.15f), 16.0f, nullptr, glm::vec2(1.0f), false);
+        const glm::vec3 hc(68.0f, 0.012f, -6.0f);
+        b.box("Eliporto Bordo Nord",  hc + glm::vec3(  0, 0, -12),    {24.4f, 0.02f, 0.44f}, yellow, 0.15f, 16, false);
+        b.box("Eliporto Bordo Sud",   hc + glm::vec3(  0, 0,  12),    {24.4f, 0.02f, 0.44f}, yellow, 0.15f, 16, false);
+        b.box("Eliporto Bordo Ovest", hc + glm::vec3(-12, 0,   0),    {0.44f, 0.02f, 24.4f}, yellow, 0.15f, 16, false);
+        b.box("Eliporto Bordo Est",   hc + glm::vec3( 12, 0,   0),    {0.44f, 0.02f, 24.4f}, yellow, 0.15f, 16, false);
+        b.box("Eliporto H Sinistra",  hc + glm::vec3(-2.8f, 0.002f, 0),{0.95f, 0.02f, 10.2f}, whitePaint, 0.15f, 16, false);
+        b.box("Eliporto H Destra",    hc + glm::vec3( 2.8f, 0.002f, 0),{0.95f, 0.02f, 10.2f}, whitePaint, 0.15f, 16, false);
+        b.box("Eliporto H Traversa",  hc + glm::vec3( 0.0f, 0.002f, 0),{6.4f,  0.02f, 0.95f}, whitePaint, 0.15f, 16, false);
     }
 
     // Circuito Pista a rettangolo smussato (anello simmetrico a larghezza uniforme 24m):
-    //   - Lato Sud (Z = -90, largo 24m, Z in [-102, -78]): corsia di rullaggio adiacente al piazzale
-    //   - Lato Nord (Z = -130, largo 24m, Z in [-142, -118]): pista principale di decollo/atterraggio
-    //   - Curve semicircolari lisce (12 segmenti da 15° ciascuna, raggio medio R=20m, larghezza 24m)
-    //     a Ovest (X=-148) ed Est (X=+148) che raccordano tangenzialmente i due lati senza spigoli!
+    //   Lato Sud (Z=-90) rullaggio, Lato Nord (Z=-130) decollo, curve semicircolari a X=+-148.
     {
         const std::size_t id = scene.addObject("Pista Decollo");
         Object& obj = scene.object(id);
-        obj.collidable = false;
-        obj.selectable = false;
-        obj.excludeFromAutoFit = true;
+        obj.collidable = false; obj.selectable = false; obj.excludeFromAutoFit = true;
+        PartBuilder b{scene, id, g};
 
-        const glm::vec3 runwayWhite(0.94f, 0.95f, 0.96f);
-        const glm::vec3 taxiYellow(0.95f, 0.76f, 0.12f);
-        constexpr float kStraightHalfLen = 148.0f; // Rettilinei da X = -148 a +148 (296m)
-        constexpr float kTrackWidth      = 24.0f;  // Larghezza IDENTICA su entrambi i lati e nelle curve!
-        constexpr float kSouthZ          = -90.0f; // Z in [-102, -78] (a filo col piazzale Z=-78)
-        constexpr float kNorthZ          = -130.0f;// Z in [-142, -118]
-        constexpr float kLoopCenterZ     = 0.5f * (kSouthZ + kNorthZ); // -110.0
-        constexpr float kCurveRadius     = 0.5f * (kSouthZ - kNorthZ); //  20.0
+        const glm::vec3 runwayWhite(0.94f, 0.95f, 0.96f), taxiYellow(0.95f, 0.76f, 0.12f);
+        constexpr float kHalfLen = 148.0f, kWidth = 24.0f, kSouthZ = -90.0f, kNorthZ = -130.0f;
+        constexpr float kLoopZ = 0.5f * (kSouthZ + kNorthZ), kRadius = 0.5f * (kSouthZ - kNorthZ);
 
-        // 1. Pista principale Nord (Z = -130, larga 24m, lunga 296m).
-        Instance& p = addShapePart(
-            scene, id, g.plane, "Pista Asfalto Nord",
-            glm::vec3(0.0f, 0.010f, kNorthZ), glm::vec3(0.0f, 90.0f, 0.0f),
-            glm::vec3(kTrackWidth, 1.0f, kStraightHalfLen * 2.0f),
-            runwayTex ? glm::vec3(1.0f) : glm::vec3(0.20f, 0.20f, 0.22f),
-            glm::vec3(0.16f), 20.0f, runwayTex, glm::vec2(1.0f, 18.0f), false);
-        p.selectable = false;
+        b.shape(g.plane, "Pista Asfalto Nord", {0, 0.010f, kNorthZ}, {kWidth, 1, kHalfLen * 2},
+                runwayTex ? glm::vec3(1.0f) : glm::vec3(0.20f, 0.20f, 0.22f), 0.16f, 20, false, {0, 90, 0}, runwayTex, {1, 18}).selectable = false;
+        b.shape(g.plane, "Corsia Rullaggio Sud", {0, 0.005f, kSouthZ}, {kHalfLen * 2, 1, kWidth},
+                apronTex ? glm::vec3(1.0f) : glm::vec3(0.24f, 0.25f, 0.27f), 0.14f, 18, false, {}, apronTex, {48, 4}).selectable = false;
+        b.box("Linea Guida Corsia Sud", {0, 0.016f, kSouthZ}, {kHalfLen * 2, 0.02f, 0.42f}, taxiYellow, 0.15f, 16, false);
 
-        // 2. Corsia di rullaggio Sud (Z = -90, STESSA larghezza 24m, lunga 296m).
-        Instance& tw = addShapePart(
-            scene, id, g.plane, "Corsia Rullaggio Sud",
-            glm::vec3(0.0f, 0.005f, kSouthZ), glm::vec3(0.0f),
-            glm::vec3(kStraightHalfLen * 2.0f, 1.0f, kTrackWidth),
-            apronTex ? glm::vec3(1.0f) : glm::vec3(0.24f, 0.25f, 0.27f),
-            glm::vec3(0.14f), 18.0f, apronTex, glm::vec2(48.0f, 4.0f), false);
-        tw.selectable = false;
-
-        // Linea gialla centrale lungo tutta la corsia Sud (Z = -90).
-        addBoxPart(scene, id, g.cube, "Linea Guida Corsia Sud",
-                   glm::vec3(0.0f, 0.016f, kSouthZ), glm::vec3(kStraightHalfLen * 2.0f, 0.02f, 0.42f),
-                   taxiYellow, glm::vec3(0.15f), 16.0f, nullptr, glm::vec2(1.0f), false);
-
-        // 3. Curve semicircolari lisce (Est X=+148, Ovest X=-148) larghe esattamente 24m!
-        constexpr int kArcSteps = 12;
-        constexpr float kStepDeg = 180.0f / kArcSteps;
-        for (int sideIdx = 0; sideIdx < 2; ++sideIdx) {
-            const float sign = (sideIdx == 0) ? 1.0f : -1.0f; // +1 = Est, -1 = Ovest
-            const float cx = sign * kStraightHalfLen;
-            for (int k = 0; k < kArcSteps; ++k) {
-                // Angolo da Sud (+90°) a Nord (-90°) passando per l'esterno (0° a Est, 180° a Ovest)
-                const float midDeg = (sideIdx == 0)
-                    ? (90.0f - (k + 0.5f) * kStepDeg)
-                    : (90.0f + (k + 0.5f) * kStepDeg);
+        // Curve semicircolari lisce (12 segmenti da 15° per lato, larghezza uniforme 24m).
+        constexpr int kSteps = 12;
+        constexpr float kStepDeg = 180.0f / kSteps;
+        for (int side = 0; side < 2; ++side) {
+            const float cx = (side == 0 ? 1.0f : -1.0f) * kHalfLen;
+            for (int k = 0; k < kSteps; ++k) {
+                const float midDeg = (side == 0) ? (90.0f - (k + 0.5f) * kStepDeg) : (90.0f + (k + 0.5f) * kStepDeg);
                 const float rad = glm::radians(midDeg);
-                const float px = cx + std::cos(rad) * kCurveRadius;
-                const float pz = kLoopCenterZ + std::sin(rad) * kCurveRadius;
-                // Lunghezza tangenziale generosa per sovrapposizione pulita senza fessure sul bordo esterno
-                const float segTangent = 2.0f * (kCurveRadius + kTrackWidth * 0.5f) *
-                                         std::tan(glm::radians(kStepDeg * 0.5f)) + 0.8f;
-                const float yawDeg = -midDeg; // Asse X radiale (larghezza 24m), asse Z tangenziale
-                const float yLayer = 0.004f + (k % 2) * 0.0008f;
-
-                Instance& arcSeg = addShapePart(
-                    scene, id, g.plane, "Curva Pista",
-                    glm::vec3(px, yLayer, pz), glm::vec3(0.0f, yawDeg, 0.0f),
-                    glm::vec3(kTrackWidth, 1.0f, segTangent),
-                    apronTex ? glm::vec3(1.0f) : glm::vec3(0.24f, 0.25f, 0.27f),
-                    glm::vec3(0.14f), 18.0f, apronTex, glm::vec2(4.0f, 1.4f), false);
-                arcSeg.selectable = false;
-
-                // Linea gialla centrale lungo l'arco curvo
-                const float yellowLen = 2.0f * kCurveRadius * std::tan(glm::radians(kStepDeg * 0.5f)) + 0.45f;
-                addBoxPart(scene, id, g.cube, "Linea Guida Curva",
-                           glm::vec3(px, 0.017f, pz), glm::vec3(0.42f, 0.02f, yellowLen),
-                           taxiYellow, glm::vec3(0.15f), 16.0f, nullptr, glm::vec2(1.0f), false,
-                           glm::vec3(0.0f, yawDeg, 0.0f));
+                const float px = cx + std::cos(rad) * kRadius, pz = kLoopZ + std::sin(rad) * kRadius;
+                const float segTan = 2.0f * (kRadius + kWidth * 0.5f) * std::tan(glm::radians(kStepDeg * 0.5f)) + 0.8f;
+                const float yellowLen = 2.0f * kRadius * std::tan(glm::radians(kStepDeg * 0.5f)) + 0.45f;
+                b.shape(g.plane, "Curva Pista", {px, 0.004f + (k % 2) * 0.0008f, pz}, {kWidth, 1, segTan},
+                        apronTex ? glm::vec3(1.0f) : glm::vec3(0.24f, 0.25f, 0.27f), 0.14f, 18, false, {0, -midDeg, 0}, apronTex, {4, 1.4f}).selectable = false;
+                b.box("Linea Guida Curva", {px, 0.017f, pz}, {0.42f, 0.02f, yellowLen}, taxiYellow, 0.15f, 16, false, {0, -midDeg, 0});
             }
         }
 
-        // 4. Segnaletica pista Nord (Z = -130): soglie "tasti di pianoforte" e zone touchdown.
-        const float threshX[2] = { -136.0f, 136.0f };
-        for (int end = 0; end < 2; ++end) {
-            for (int k = -3; k <= 3; ++k) {
-                if (k == 0) continue;
-                addBoxPart(scene, id, g.cube, "Soglia Pista",
-                           glm::vec3(threshX[end], 0.022f, kNorthZ + k * 2.9f),
-                           glm::vec3(14.0f, 0.02f, 1.35f),
-                           runwayWhite, glm::vec3(0.12f), 16.0f, nullptr, glm::vec2(1.0f), false);
-            }
+        // Segnaletica pista Nord (soglie, zone touchdown, luci bordo pista).
+        for (float tx : { -136.0f, 136.0f })
+            for (int k = -3; k <= 3; ++k) if (k != 0)
+                b.box("Soglia Pista", {tx, 0.022f, kNorthZ + k * 2.9f}, {14.0f, 0.02f, 1.35f}, runwayWhite, 0.12f, 16, false);
+        for (float ax : { -88.0f, 88.0f }) {
+            b.box("Zona Touchdown Sud",  {ax, 0.022f, kNorthZ + 5.2f}, {18.0f, 0.02f, 2.6f}, runwayWhite, 0.12f, 16, false);
+            b.box("Zona Touchdown Nord", {ax, 0.022f, kNorthZ - 5.2f}, {18.0f, 0.02f, 2.6f}, runwayWhite, 0.12f, 16, false);
         }
-        const float aimX[2] = { -88.0f, 88.0f };
-        for (int a = 0; a < 2; ++a) {
-            addBoxPart(scene, id, g.cube, "Zona Touchdown Sud",
-                       glm::vec3(aimX[a], 0.022f, kNorthZ + 5.2f), glm::vec3(18.0f, 0.02f, 2.6f),
-                       runwayWhite, glm::vec3(0.12f), 16.0f, nullptr, glm::vec2(1.0f), false);
-            addBoxPart(scene, id, g.cube, "Zona Touchdown Nord",
-                       glm::vec3(aimX[a], 0.022f, kNorthZ - 5.2f), glm::vec3(18.0f, 0.02f, 2.6f),
-                       runwayWhite, glm::vec3(0.12f), 16.0f, nullptr, glm::vec2(1.0f), false);
-        }
-
-        // Luci bordo pista lungo i due lati della pista Nord (Z = -117.6 e Z = -142.4).
         for (int x = -140; x <= 140; x += 28) {
-            addShapePart(scene, id, g.sphere, "Luce Pista Sud",
-                         glm::vec3(static_cast<float>(x), 0.40f, kNorthZ + 12.4f), glm::vec3(0.0f), glm::vec3(0.30f),
-                         glm::vec3(1.0f, 0.94f, 0.68f), glm::vec3(1.0f), 96.0f, nullptr, glm::vec2(1.0f), false);
-            addShapePart(scene, id, g.sphere, "Luce Pista Nord",
-                         glm::vec3(static_cast<float>(x), 0.40f, kNorthZ - 12.4f), glm::vec3(0.0f), glm::vec3(0.30f),
-                         glm::vec3(1.0f, 0.94f, 0.68f), glm::vec3(1.0f), 96.0f, nullptr, glm::vec2(1.0f), false);
+            b.shape(g.sphere, "Luce Pista Sud",  {static_cast<float>(x), 0.40f, kNorthZ + 12.4f}, glm::vec3(0.30f), {1.0f, 0.94f, 0.68f}, 1.0f, 96, false);
+            b.shape(g.sphere, "Luce Pista Nord", {static_cast<float>(x), 0.40f, kNorthZ - 12.4f}, glm::vec3(0.30f), {1.0f, 0.94f, 0.68f}, 1.0f, 96, false);
         }
     }
 }
 
 // =============================================================================
-// 2. GRANDE TERMINAL PASSEGGERI (64m x 18m x 8.0m, 3 GATE PERCORRIBILI)
+// 2. GRANDE TERMINAL PASSEGGERI (64m x 18m x 8.0m, 3 GATE + INGRESSO SUD)
 // =============================================================================
 void buildTerminal(Scene& scene, const AirportGeometries& g,
                    std::shared_ptr<Texture2D> floorTex,
@@ -369,253 +345,105 @@ void buildTerminal(Scene& scene, const AirportGeometries& g,
                    std::shared_ptr<Texture2D> entranceSignTex) {
     const std::size_t id = scene.addObject("Terminal Passeggeri");
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = true; // Ogni parete/pilastro genera il proprio AABB; interno e 3 gate percorribili!
+    obj.collidable = true; obj.colliderPerPart = true;
+    PartBuilder b{scene, id, g};
 
-    const glm::vec3 white(1.0f);
-    const glm::vec3 darkSteel(0.22f, 0.27f, 0.34f);
-    const glm::vec3 glassBlue(0.45f, 0.72f, 0.88f);
-    const glm::vec3 signBlue(0.08f, 0.36f, 0.72f);
+    const glm::vec3 darkSteel(0.22f, 0.27f, 0.34f), glassBlue(0.45f, 0.72f, 0.88f), signBlue(0.08f, 0.36f, 0.72f);
+    const glm::vec3 wallFb(0.86f, 0.87f, 0.89f);
 
-    // Ingombro Terminal: X in [-32, +32] (64m), Z in [24, 42] (18m), altezza 8.0m.
-    addBoxPart(scene, id, g.cube, "Pavimento Terminal",
-               glm::vec3(0.0f, 0.025f, 33.0f), glm::vec3(64.0f, 0.05f, 18.0f),
-               floorTex ? white : glm::vec3(0.80f, 0.82f, 0.85f),
-               glm::vec3(0.35f), 48.0f, floorTex, glm::vec2(16.0f, 5.0f), false);
+    // Pavimento, parete Sud aperta al centro (Ingresso Principale), pareti Ovest/Est.
+    b.texBox("Pavimento Terminal", {0, 0.025f, 33}, {64, 0.05f, 18}, floorTex, {16, 5}, {0.80f, 0.82f, 0.85f}, 0.35f, 48, false);
+    b.texBox("Parete Sud Ovest",   {-17.6f, 4, 42}, {28.8f, 8, 0.55f}, wallTex, {5.4f, 2.5f}, wallFb, 0.20f, 20, true);
+    b.texBox("Parete Sud Est",     { 17.6f, 4, 42}, {28.8f, 8, 0.55f}, wallTex, {5.4f, 2.5f}, wallFb, 0.20f, 20, true);
+    for (float sx : { -17.6f, 17.6f })
+        b.box("Vetrata Facciata Sud", {sx, 4.3f, 42.32f}, {22.0f, 3.6f, 0.08f}, glassBlue, 0.95f, 128, false);
 
-    // Parete Sud (Z = +42) aperta al centro (X in [-3.2, +3.2]) per l'Ingresso Principale
-    // collegato al piazzale pedonale e alla strada di accesso!
-    const float southWingW = 28.8f; // [-32.0, -3.2] e [+3.2, +32.0]
-    addBoxPart(scene, id, g.cube, "Parete Sud Ovest",
-               glm::vec3(-17.6f, 4.0f, 42.0f), glm::vec3(southWingW, 8.0f, 0.55f),
-               wallTex ? white : glm::vec3(0.86f, 0.87f, 0.89f),
-               glm::vec3(0.20f), 20.0f, wallTex, glm::vec2(5.4f, 2.5f), true);
-    addBoxPart(scene, id, g.cube, "Parete Sud Est",
-               glm::vec3( 17.6f, 4.0f, 42.0f), glm::vec3(southWingW, 8.0f, 0.55f),
-               wallTex ? white : glm::vec3(0.86f, 0.87f, 0.89f),
-               glm::vec3(0.20f), 20.0f, wallTex, glm::vec2(5.4f, 2.5f), true);
-    // Vetrate panoramiche sulla facciata Sud lato strada.
-    for (float sx : { -17.6f, 17.6f }) {
-        addBoxPart(scene, id, g.cube, "Vetrata Facciata Sud",
-                   glm::vec3(sx, 4.3f, 42.32f), glm::vec3(22.0f, 3.6f, 0.08f),
-                   glassBlue, glm::vec3(0.95f), 128.0f, nullptr, glm::vec2(1.0f), false);
-    }
-    // Portale Ingresso Principale (luce libera 6.4m x 4.4m, completamente percorribile).
-    addBoxPart(scene, id, g.cube, "Architrave Ingresso Principale",
-               glm::vec3(0.0f, 6.2f, 42.0f), glm::vec3(6.6f, 3.6f, 0.68f),
-               darkSteel, glm::vec3(0.55f), 64.0f, nullptr, glm::vec2(1.0f), false);
-    addBoxPart(scene, id, g.cube, "Stipite Sx Ingresso Principale",
-               glm::vec3(-3.2f, 2.2f, 42.0f), glm::vec3(0.28f, 4.4f, 0.72f),
-               darkSteel, glm::vec3(0.65f), 72.0f, nullptr, glm::vec2(1.0f), true);
-    addBoxPart(scene, id, g.cube, "Stipite Dx Ingresso Principale",
-               glm::vec3( 3.2f, 2.2f, 42.0f), glm::vec3(0.28f, 4.4f, 0.72f),
-               darkSteel, glm::vec3(0.65f), 72.0f, nullptr, glm::vec2(1.0f), true);
-    // Porte scorrevoli automatiche in vetro aperte lateralmente.
-    for (float dx : { -4.45f, 4.45f }) {
-        addBoxPart(scene, id, g.cube, "Anta Vetro Ingresso",
-                   glm::vec3(dx, 2.1f, 42.38f), glm::vec3(2.2f, 4.0f, 0.08f),
-                   glassBlue, glm::vec3(0.95f), 140.0f, nullptr, glm::vec2(1.0f), false);
-    }
-    // Grande Pensilina Esterna d'Ingresso (Z in [42.0, 49.6]) con insegna e 4 colonne in acciaio.
-    addBoxPart(scene, id, g.cube, "Pensilina Ingresso Sud",
-               glm::vec3(0.0f, 4.85f, 45.8f), glm::vec3(16.8f, 0.44f, 7.6f),
-               darkSteel, glm::vec3(0.55f), 64.0f, nullptr, glm::vec2(1.0f), false);
-    for (float cx : { -7.4f, -3.9f, 3.9f, 7.4f }) {
-        addShapePart(scene, id, g.cylinder, "Colonna Pensilina Ingresso",
-                     glm::vec3(cx, 2.38f, 49.0f), glm::vec3(0.0f), glm::vec3(0.20f, 2.38f, 0.20f),
-                     glm::vec3(0.76f, 0.79f, 0.84f), glm::vec3(0.85f), 96.0f,
-                     nullptr, glm::vec2(1.0f), true);
-    }
-    for (float lx : { -4.2f, 0.0f, 4.2f }) {
-        Instance& cLamp = addBoxPart(scene, id, g.cube, "LED Pensilina Ingresso",
-                                     glm::vec3(lx, 4.61f, 45.8f), glm::vec3(2.6f, 0.05f, 0.45f),
-                                     glm::vec3(1.0f, 0.97f, 0.90f), glm::vec3(0.0f), 1.0f,
-                                     nullptr, glm::vec2(1.0f), false);
-        cLamp.material.lighting = false;
-    }
-    // Insegna luminosa frontale "AEROPORTO INTERNAZIONALE - PARTENZE / ARRIVI".
-    addBoxPart(scene, id, g.cube, "Cornice Insegna Ingresso",
-               glm::vec3(0.0f, 5.15f, 49.64f), glm::vec3(12.4f, 2.05f, 0.14f),
-               darkSteel, glm::vec3(0.50f), 56.0f, nullptr, glm::vec2(1.0f), false);
-    {
-        Instance& signInst = addBoxPart(scene, id, g.cube, "Insegna Ingresso Aeroporto",
-                                        glm::vec3(0.0f, 5.15f, 49.73f), glm::vec3(12.0f, 1.85f, 0.04f),
-                                        entranceSignTex ? white : signBlue, glm::vec3(0.25f), 32.0f,
-                                        entranceSignTex, glm::vec2(1.0f), false);
-        signInst.material.lighting = false;
-    }
+    // Portale Ingresso Principale + ante scorrevoli + Pensilina Sud con 4 colonne, LED e Insegna.
+    b.box("Architrave Ingresso Principale", { 0.0f, 6.2f, 42}, {6.6f, 3.6f, 0.68f}, darkSteel, 0.55f, 64, false);
+    b.box("Stipite Sx Ingresso Principale", {-3.2f, 2.2f, 42}, {0.28f, 4.4f, 0.72f}, darkSteel, 0.65f, 72, true);
+    b.box("Stipite Dx Ingresso Principale", { 3.2f, 2.2f, 42}, {0.28f, 4.4f, 0.72f}, darkSteel, 0.65f, 72, true);
+    for (float dx : { -4.45f, 4.45f })
+        b.box("Anta Vetro Ingresso", {dx, 2.1f, 42.38f}, {2.2f, 4.0f, 0.08f}, glassBlue, 0.95f, 140, false);
+    b.box("Pensilina Ingresso Sud", {0, 4.85f, 45.8f}, {16.8f, 0.44f, 7.6f}, darkSteel, 0.55f, 64, false);
+    for (float cx : { -7.4f, -3.9f, 3.9f, 7.4f })
+        b.shape(g.cylinder, "Colonna Pensilina Ingresso", {cx, 2.38f, 49.0f}, {0.20f, 2.38f, 0.20f}, {0.76f, 0.79f, 0.84f}, 0.85f, 96, true);
+    for (float lx : { -4.2f, 0.0f, 4.2f })
+        b.lamp("LED Pensilina Ingresso", {lx, 4.61f, 45.8f}, {2.6f, 0.05f, 0.45f});
+    b.box("Cornice Insegna Ingresso", {0, 5.15f, 49.64f}, {12.4f, 2.05f, 0.14f}, darkSteel, 0.50f, 56, false);
+    b.texBox("Insegna Ingresso Aeroporto", {0, 5.15f, 49.73f}, {12.0f, 1.85f, 0.04f}, entranceSignTex, {1, 1}, signBlue, 0.25f, 32, false).material.lighting = false;
 
-    // Parete Ovest (X = -32, doghe acustiche in legno rovere moderno).
-    addBoxPart(scene, id, g.cube, "Parete Ovest",
-               glm::vec3(-32.0f, 4.0f, 33.0f), glm::vec3(0.55f, 8.0f, 18.0f),
-               westWallTex ? white : glm::vec3(0.68f, 0.52f, 0.36f),
-               glm::vec3(0.18f), 20.0f, westWallTex, glm::vec2(7.0f, 3.0f), true);
+    b.texBox("Parete Ovest", {-32, 4, 33}, {0.55f, 8, 18}, westWallTex, {7.0f, 3.0f}, {0.68f, 0.52f, 0.36f}, 0.18f, 20, true);
+    b.texBox("Parete Est",   { 32, 4, 33}, {0.55f, 8, 18}, wallTex,     {4.5f, 2.5f}, wallFb,                 0.20f, 20, true);
 
-    // Parete Est (X = +32).
-    addBoxPart(scene, id, g.cube, "Parete Est",
-               glm::vec3(32.0f, 4.0f, 33.0f), glm::vec3(0.55f, 8.0f, 18.0f),
-               wallTex ? white : glm::vec3(0.86f, 0.87f, 0.89f),
-               glm::vec3(0.20f), 20.0f, wallTex, glm::vec2(4.5f, 2.5f), true);
-
-    // Parete Nord lato Piazzale (Z = +24) con 3 ampi Gate aperti (6.4m ciascuno):
-    //   Gate A1: X in [-25.2, -18.8] (centro -22.0)
-    //   Gate A2: X in [ -3.2,  +3.2] (centro   0.0)
-    //   Gate A3: X in [+18.8, +25.2] (centro +22.0)
-    struct WallSeg { const char* name; float xMin; float xMax; };
+    // Parete Nord lato Piazzale (Z = +24) con 3 ampi Gate aperti (A1=-22, A2=0, A3=+22).
+    struct WallSeg { const char* name; float xMin, xMax; };
     const WallSeg northSegments[] = {
-        { "Parete Nord Estrema Ovest",  -32.0f, -25.2f },
-        { "Parete Nord Tra A1 e A2",    -18.8f,  -3.2f },
-        { "Parete Nord Tra A2 e A3",      3.2f,  18.8f },
-        { "Parete Nord Estrema Est",     25.2f,  32.0f }
+        { "Parete Nord Estrema Ovest", -32.0f, -25.2f }, { "Parete Nord Tra A1 e A2", -18.8f, -3.2f },
+        { "Parete Nord Tra A2 e A3",     3.2f,  18.8f }, { "Parete Nord Estrema Est",  25.2f, 32.0f }
     };
     for (const WallSeg& seg : northSegments) {
-        const float w = seg.xMax - seg.xMin;
-        const float cx = 0.5f * (seg.xMin + seg.xMax);
-        addBoxPart(scene, id, g.cube, seg.name,
-                   glm::vec3(cx, 4.0f, 24.0f), glm::vec3(w, 8.0f, 0.55f),
-                   wallTex ? white : glm::vec3(0.86f, 0.87f, 0.89f),
-                   glm::vec3(0.22f), 24.0f, wallTex, glm::vec2(w * 0.28f, 2.5f), true);
-        addBoxPart(scene, id, g.cube, std::string("Vetrata ") + seg.name,
-                   glm::vec3(cx, 4.0f, 23.68f), glm::vec3(w - 1.2f, 4.4f, 0.08f),
-                   glassBlue, glm::vec3(0.95f), 128.0f, nullptr, glm::vec2(1.0f), false);
+        const float w = seg.xMax - seg.xMin, cx = 0.5f * (seg.xMin + seg.xMax);
+        b.texBox(seg.name, {cx, 4, 24}, {w, 8, 0.55f}, wallTex, {w * 0.28f, 2.5f}, wallFb, 0.22f, 24, true);
+        b.box(std::string("Vetrata ") + seg.name, {cx, 4, 23.68f}, {w - 1.2f, 4.4f, 0.08f}, glassBlue, 0.95f, 128, false);
     }
 
-    // Architravi, insegne, stipiti e soglie di sicurezza per i 3 Gate.
-    const float gateCenters[3] = { -22.0f, 0.0f, 22.0f };
-    const char* gateNames[3] = { "Gate A1", "Gate A2", "Gate A3" };
-    for (int i = 0; i < 3; ++i) {
-        const float gx = gateCenters[i];
-        const std::string gn = gateNames[i];
-
-        addBoxPart(scene, id, g.cube, "Architrave " + gn,
-                   glm::vec3(gx, 6.2f, 24.0f), glm::vec3(6.6f, 3.6f, 0.68f),
-                   darkSteel, glm::vec3(0.55f), 64.0f, nullptr, glm::vec2(1.0f), false);
-        addBoxPart(scene, id, g.cube, "Insegna " + gn,
-                   glm::vec3(gx, 5.15f, 24.38f), glm::vec3(4.0f, 0.78f, 0.10f),
-                   signBlue, glm::vec3(0.75f), 80.0f, nullptr, glm::vec2(1.0f), false);
-        addBoxPart(scene, id, g.cube, "Insegna Esterna " + gn,
-                   glm::vec3(gx, 5.15f, 23.62f), glm::vec3(4.0f, 0.78f, 0.10f),
-                   signBlue, glm::vec3(0.75f), 80.0f, nullptr, glm::vec2(1.0f), false);
-
-        addBoxPart(scene, id, g.cube, "Stipite Sx " + gn,
-                   glm::vec3(gx - 3.2f, 2.2f, 24.0f), glm::vec3(0.28f, 4.4f, 0.72f),
-                   darkSteel, glm::vec3(0.65f), 72.0f, nullptr, glm::vec2(1.0f), true);
-        addBoxPart(scene, id, g.cube, "Stipite Dx " + gn,
-                   glm::vec3(gx + 3.2f, 2.2f, 24.0f), glm::vec3(0.28f, 4.4f, 0.72f),
-                   darkSteel, glm::vec3(0.65f), 72.0f, nullptr, glm::vec2(1.0f), true);
-
-        addBoxPart(scene, id, g.cube, "Soglia " + gn,
-                   glm::vec3(gx, 0.035f, 24.0f), glm::vec3(6.1f, 0.03f, 0.70f),
-                   hazardTex ? white : glm::vec3(0.95f, 0.76f, 0.12f),
-                   glm::vec3(0.15f), 16.0f, hazardTex, glm::vec2(6.0f, 0.6f), false);
+    const std::pair<const char*, float> gates[3] = { {"Gate A1", -22.0f}, {"Gate A2", 0.0f}, {"Gate A3", 22.0f} };
+    for (const auto& [gn, gx] : gates) {
+        const std::string s(gn);
+        b.box("Architrave " + s,      {gx, 6.2f, 24},     {6.6f, 3.6f, 0.68f}, darkSteel, 0.55f, 64, false);
+        b.box("Insegna " + s,         {gx, 5.15f, 24.38f},{4.0f, 0.78f, 0.10f}, signBlue, 0.75f, 80, false);
+        b.box("Insegna Esterna " + s, {gx, 5.15f, 23.62f},{4.0f, 0.78f, 0.10f}, signBlue, 0.75f, 80, false);
+        b.box("Stipite Sx " + s,      {gx - 3.2f, 2.2f, 24}, {0.28f, 4.4f, 0.72f}, darkSteel, 0.65f, 72, true);
+        b.box("Stipite Dx " + s,      {gx + 3.2f, 2.2f, 24}, {0.28f, 4.4f, 0.72f}, darkSteel, 0.65f, 72, true);
+        b.texBox("Soglia " + s,       {gx, 0.035f, 24}, {6.1f, 0.03f, 0.70f}, hazardTex, {6, 0.6f}, {0.95f, 0.76f, 0.12f}, 0.15f, 16, false);
     }
 
-    // 8 Colonne cilindriche portanti interne collidibili.
-    const glm::vec2 colPositions[8] = {
-        { -22.0f, 31.0f }, { -11.0f, 31.0f }, { 11.0f, 31.0f }, { 22.0f, 31.0f },
-        { -16.5f, 37.5f }, {  -5.5f, 37.5f }, {  5.5f, 37.5f }, { 16.5f, 37.5f }
-    };
-    for (int c = 0; c < 8; ++c) {
-        addShapePart(scene, id, g.cylinder, "Colonna Terminal " + std::to_string(c + 1),
-                     glm::vec3(colPositions[c].x, 4.0f, colPositions[c].y),
-                     glm::vec3(0.0f), glm::vec3(0.50f, 4.0f, 0.50f),
-                     marbleTex ? glm::vec3(0.95f, 0.96f, 0.98f) : glm::vec3(0.76f, 0.79f, 0.84f),
-                     glm::vec3(0.60f), 64.0f,
-                     marbleTex, glm::vec2(2.0f, 3.0f), true);
-    }
+    // 8 Colonne portanti interne + 2 Tabelloni Partenze + Tetto/Pensilina + Travi/Plafoniere + Tappeto guida.
+    const glm::vec2 colPos[8] = { {-22,31}, {-11,31}, {11,31}, {22,31}, {-16.5f,37.5f}, {-5.5f,37.5f}, {5.5f,37.5f}, {16.5f,37.5f} };
+    for (int c = 0; c < 8; ++c)
+        b.shape(g.cylinder, "Colonna Terminal " + std::to_string(c + 1), {colPos[c].x, 4, colPos[c].y}, {0.50f, 4, 0.50f},
+                marbleTex ? glm::vec3(0.95f, 0.96f, 0.98f) : glm::vec3(0.76f, 0.79f, 0.84f), 0.60f, 64, true, {}, marbleTex, {2, 3});
 
-    // Due grandi Tabelloni Partenze (departures_board.png) sulla parete interna Nord.
     const float boardX[2] = { -11.0f, 11.0f };
-    for (int b = 0; b < 2; ++b) {
-        addBoxPart(scene, id, g.cube, "Cornice Tabellone Voli " + std::to_string(b + 1),
-                   glm::vec3(boardX[b], 3.45f, 24.34f), glm::vec3(5.6f, 2.7f, 0.12f),
-                   darkSteel, glm::vec3(0.50f), 48.0f, nullptr, glm::vec2(1.0f), false);
-        addBoxPart(scene, id, g.cube, "Display Partenze " + std::to_string(b + 1),
-                   glm::vec3(boardX[b], 3.45f, 24.42f), glm::vec3(5.3f, 2.45f, 0.04f),
-                   departuresTex ? white : glm::vec3(0.10f, 0.20f, 0.40f),
-                   glm::vec3(0.35f), 64.0f, departuresTex, glm::vec2(1.0f), false);
+    for (int i = 0; i < 2; ++i) {
+        b.box("Cornice Tabellone Voli " + std::to_string(i + 1), {boardX[i], 3.45f, 24.34f}, {5.6f, 2.7f, 0.12f}, darkSteel, 0.50f, 48, false);
+        b.texBox("Display Partenze " + std::to_string(i + 1),    {boardX[i], 3.45f, 24.42f}, {5.3f, 2.45f, 0.04f}, departuresTex, {1, 1}, {0.10f, 0.20f, 0.40f}, 0.35f, 64, false);
     }
 
-    // Tetto moderno con ampia pensilina esterna sul lato piazzale (Y = 8.25).
-    addBoxPart(scene, id, g.cube, "Tetto e Pensilina Terminal",
-               glm::vec3(0.0f, 8.25f, 31.8f), glm::vec3(66.5f, 0.55f, 22.0f),
-               glm::vec3(0.30f, 0.35f, 0.42f), glm::vec3(0.35f), 32.0f,
-               nullptr, glm::vec2(1.0f), false);
-
-    // Fascia azzurra aeronautica sul bordo anteriore della pensilina.
-    addBoxPart(scene, id, g.cube, "Insegna Blu Terminal",
-               glm::vec3(0.0f, 8.42f, 20.82f), glm::vec3(66.5f, 0.85f, 0.24f),
-               signBlue, glm::vec3(0.65f), 80.0f, nullptr, glm::vec2(1.0f), false);
-
-    // Travi decorative + plafoniere luminose sul soffitto della hall.
+    b.box("Tetto e Pensilina Terminal", {0, 8.25f, 31.8f},  {66.5f, 0.55f, 22.0f}, {0.30f, 0.35f, 0.42f}, 0.35f, 32, false);
+    b.box("Insegna Blu Terminal",       {0, 8.42f, 20.82f}, {66.5f, 0.85f, 0.24f}, signBlue, 0.65f, 80, false);
     for (int x = -28; x <= 28; x += 8) {
-        addBoxPart(scene, id, g.cube, "Trave Soffitto Terminal",
-                   glm::vec3(static_cast<float>(x), 7.72f, 33.0f), glm::vec3(0.36f, 0.52f, 17.6f),
-                   darkSteel, glm::vec3(0.55f), 64.0f, nullptr, glm::vec2(1.0f), false);
-        for (float lz : { 28.5f, 37.5f }) {
-            Instance& lamp = addBoxPart(scene, id, g.cube, "Plafoniera Terminal",
-                                        glm::vec3(static_cast<float>(x), 7.42f, lz),
-                                        glm::vec3(0.45f, 0.10f, 3.6f),
-                                        glm::vec3(1.0f, 0.98f, 0.92f), glm::vec3(0.0f), 1.0f,
-                                        nullptr, glm::vec2(1.0f), false);
-            lamp.material.lighting = false;
-        }
+        b.box("Trave Soffitto Terminal", {static_cast<float>(x), 7.72f, 33}, {0.36f, 0.52f, 17.6f}, darkSteel, 0.55f, 64, false);
+        for (float lz : { 28.5f, 37.5f })
+            b.lamp("Plafoniera Terminal", {static_cast<float>(x), 7.42f, lz}, {0.45f, 0.10f, 3.6f}, {1.0f, 0.98f, 0.92f});
     }
-
-    // Corsia tappeto blu di guida centrale dall'ingresso Sud fino al Gate A2.
-    addBoxPart(scene, id, g.cube, "Corsia Guida Terminal",
-               glm::vec3(0.0f, 0.055f, 33.4f), glm::vec3(3.4f, 0.015f, 16.8f),
-               carpetTex ? white : glm::vec3(0.12f, 0.28f, 0.54f), glm::vec3(0.12f), 14.0f,
-               carpetTex, glm::vec2(2.0f, 9.5f), false);
+    b.texBox("Corsia Guida Terminal", {0, 0.055f, 33.4f}, {3.4f, 0.015f, 16.8f}, carpetTex, {2, 9.5f}, {0.12f, 0.28f, 0.54f}, 0.12f, 14, false);
 
     scene.centerObjectPivot(id);
 }
 
 // =============================================================================
-// 2b. ARREDI INTERNI TERMINAL (BANCHI GATE, VARCHI SICUREZZA, CAFFE', INFO, PIANTE, VALIGIE)
+// 2b. ARREDI INTERNI TERMINAL (BANCHI GATE, VARCHI SICUREZZA, CAFFE', VALIGIE)
 // =============================================================================
 void buildGateDesk(Scene& scene, const AirportGeometries& g,
                    std::shared_ptr<Texture2D> marbleTex,
                    const std::string& name, const glm::vec3& worldPos) {
     const std::size_t id = scene.addObject(name);
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = false;
+    obj.collidable = true; obj.colliderPerPart = false;
+    PartBuilder b{scene, id, g};
 
-    const glm::vec3 navy(0.09f, 0.26f, 0.52f);
     const glm::vec3 steel(0.68f, 0.72f, 0.76f);
-    const glm::vec3 beltRed(0.82f, 0.14f, 0.16f);
-
-    // Podio banco imbarco con monitor operatore (su supporto) e divisorio in vetro.
-    addBoxPart(scene, id, g.cube, "Corpo Podio Gate",
-               glm::vec3(0.0f, 0.56f, 0.0f), glm::vec3(1.8f, 1.12f, 0.85f),
-               navy, glm::vec3(0.28f), 28.0f);
-    addBoxPart(scene, id, g.cube, "Piano Podio Gate",
-               glm::vec3(0.0f, 1.15f, 0.0f), glm::vec3(1.92f, 0.08f, 0.96f),
-               marbleTex ? glm::vec3(1.0f) : glm::vec3(0.92f, 0.94f, 0.96f),
-               glm::vec3(0.75f), 88.0f, marbleTex, glm::vec2(2.0f, 1.0f));
-    addShapePart(scene, id, g.cylinder, "Supporto Monitor Gate",
-                 glm::vec3(-0.35f, 1.28f, -0.08f), glm::vec3(0.0f), glm::vec3(0.045f, 0.14f, 0.045f),
-                 glm::vec3(0.20f, 0.22f, 0.25f), glm::vec3(0.80f), 96.0f);
-    addBoxPart(scene, id, g.cube, "Monitor Imbarco",
-               glm::vec3(-0.35f, 1.48f, -0.08f), glm::vec3(0.56f, 0.38f, 0.06f),
-               glm::vec3(0.10f, 0.52f, 0.78f), glm::vec3(0.90f), 128.0f);
-    addBoxPart(scene, id, g.cube, "Schermo Vetro Gate",
-               glm::vec3(0.35f, 1.45f, 0.22f), glm::vec3(0.78f, 0.52f, 0.04f),
-               glm::vec3(0.62f, 0.84f, 0.96f), glm::vec3(0.95f), 140.0f);
-
-    // Due colonnine tendinastro con nastro rosso di delimitazione fila.
+    b.box("Corpo Podio Gate", {0, 0.56f, 0}, {1.8f, 1.12f, 0.85f}, {0.09f, 0.26f, 0.52f}, 0.28f, 28);
+    b.texBox("Piano Podio Gate", {0, 1.15f, 0}, {1.92f, 0.08f, 0.96f}, marbleTex, {2, 1}, {0.92f, 0.94f, 0.96f}, 0.75f, 88);
+    b.shape(g.cylinder, "Supporto Monitor Gate", {-0.35f, 1.28f, -0.08f}, {0.045f, 0.14f, 0.045f}, {0.20f, 0.22f, 0.25f}, 0.80f, 96);
+    b.box("Monitor Imbarco",    {-0.35f, 1.48f, -0.08f}, {0.56f, 0.38f, 0.06f}, {0.10f, 0.52f, 0.78f}, 0.90f, 128);
+    b.box("Schermo Vetro Gate", { 0.35f, 1.45f,  0.22f}, {0.78f, 0.52f, 0.04f}, {0.62f, 0.84f, 0.96f}, 0.95f, 140);
     for (float sx : { -1.45f, 1.45f }) {
-        addShapePart(scene, id, g.cylinder, "Base Colonnina",
-                     glm::vec3(sx, 0.04f, 0.95f), glm::vec3(0.0f), glm::vec3(0.20f, 0.04f, 0.20f),
-                     steel, glm::vec3(0.85f), 96.0f);
-        addShapePart(scene, id, g.cylinder, "Asta Colonnina",
-                     glm::vec3(sx, 0.52f, 0.95f), glm::vec3(0.0f), glm::vec3(0.035f, 0.48f, 0.035f),
-                     steel, glm::vec3(0.90f), 110.0f);
+        b.shape(g.cylinder, "Base Colonnina", {sx, 0.04f, 0.95f}, {0.20f, 0.04f, 0.20f}, steel, 0.85f, 96);
+        b.shape(g.cylinder, "Asta Colonnina", {sx, 0.52f, 0.95f}, {0.035f, 0.48f, 0.035f}, steel, 0.90f, 110);
     }
-    addBoxPart(scene, id, g.cube, "Nastro Tendinastro",
-               glm::vec3(0.0f, 0.88f, 0.95f), glm::vec3(2.85f, 0.06f, 0.03f),
-               beltRed, glm::vec3(0.20f), 18.0f);
+    b.box("Nastro Tendinastro", {0, 0.88f, 0.95f}, {2.85f, 0.06f, 0.03f}, {0.82f, 0.14f, 0.16f}, 0.20f, 18);
 
     obj.setTRS(worldPos);
     scene.centerObjectPivot(id);
@@ -626,38 +454,17 @@ void buildSecurityGate(Scene& scene, const AirportGeometries& g,
                        const std::string& name, const glm::vec3& worldPos) {
     const std::size_t id = scene.addObject(name);
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = true; // Montanti e scanner X-ray collidibili; arco superiore percorribile!
+    obj.collidable = true; obj.colliderPerPart = true; // Montanti e scanner collidibili; arco percorribile!
+    PartBuilder b{scene, id, g};
 
-    const glm::vec3 archGrey(0.78f, 0.81f, 0.85f);
-    const glm::vec3 darkSteel(0.20f, 0.24f, 0.30f);
-
-    // Arco metal detector percorribile (luce libera interna 1.4m, architrave a Y=2.45m > 1.95m).
-    addBoxPart(scene, id, g.cube, "Montante Metal Detector Sx",
-               glm::vec3(-0.82f, 1.20f, 0.0f), glm::vec3(0.22f, 2.40f, 0.65f),
-               archGrey, glm::vec3(0.45f), 42.0f, nullptr, glm::vec2(1.0f), true);
-    addBoxPart(scene, id, g.cube, "Montante Metal Detector Dx",
-               glm::vec3( 0.82f, 1.20f, 0.0f), glm::vec3(0.22f, 2.40f, 0.65f),
-               archGrey, glm::vec3(0.45f), 42.0f, nullptr, glm::vec2(1.0f), true);
-    addBoxPart(scene, id, g.cube, "Architrave Metal Detector",
-               glm::vec3(0.0f, 2.52f, 0.0f), glm::vec3(1.88f, 0.28f, 0.68f),
-               darkSteel, glm::vec3(0.65f), 64.0f, nullptr, glm::vec2(1.0f), false);
-    addBoxPart(scene, id, g.cube, "LED Stato Varco",
-               glm::vec3(0.0f, 2.52f, 0.36f), glm::vec3(0.45f, 0.10f, 0.04f),
-               glm::vec3(0.18f, 0.90f, 0.32f), glm::vec3(0.80f), 80.0f,
-               nullptr, glm::vec2(1.0f), false);
-
-    // Scanner bagagli a raggi X affiancato sul lato destro (X = +1.85).
-    addBoxPart(scene, id, g.cube, "Nastro Scanner Bagagli",
-               glm::vec3(1.85f, 0.42f, 0.0f), glm::vec3(0.95f, 0.84f, 2.8f),
-               darkSteel, glm::vec3(0.35f), 32.0f, nullptr, glm::vec2(1.0f), true);
-    addBoxPart(scene, id, g.cube, "Tunnel Raggi X",
-               glm::vec3(1.85f, 1.22f, 0.0f), glm::vec3(1.05f, 0.85f, 1.25f),
-               archGrey, glm::vec3(0.55f), 56.0f, nullptr, glm::vec2(1.0f), true);
-    addBoxPart(scene, id, g.cube, "Bordo Sicurezza Scanner",
-               glm::vec3(1.85f, 0.84f, 0.66f), glm::vec3(0.98f, 0.14f, 0.06f),
-               hazardTex ? glm::vec3(1.0f) : glm::vec3(0.95f, 0.76f, 0.12f),
-               glm::vec3(0.15f), 16.0f, hazardTex, glm::vec2(3.0f, 0.5f), false);
+    const glm::vec3 archGrey(0.78f, 0.81f, 0.85f), darkSteel(0.20f, 0.24f, 0.30f);
+    b.box("Montante Metal Detector Sx", {-0.82f, 1.20f, 0}, {0.22f, 2.40f, 0.65f}, archGrey, 0.45f, 42, true);
+    b.box("Montante Metal Detector Dx", { 0.82f, 1.20f, 0}, {0.22f, 2.40f, 0.65f}, archGrey, 0.45f, 42, true);
+    b.box("Architrave Metal Detector",  { 0.0f,  2.52f, 0}, {1.88f, 0.28f, 0.68f}, darkSteel, 0.65f, 64, false);
+    b.box("LED Stato Varco",            { 0.0f,  2.52f, 0.36f}, {0.45f, 0.10f, 0.04f}, {0.18f, 0.90f, 0.32f}, 0.80f, 80, false);
+    b.box("Nastro Scanner Bagagli",     { 1.85f, 0.42f, 0}, {0.95f, 0.84f, 2.8f}, darkSteel, 0.35f, 32, true);
+    b.box("Tunnel Raggi X",             { 1.85f, 1.22f, 0}, {1.05f, 0.85f, 1.25f}, archGrey, 0.55f, 56, true);
+    b.texBox("Bordo Sicurezza Scanner", { 1.85f, 0.84f, 0.66f}, {0.98f, 0.14f, 0.06f}, hazardTex, {3, 0.5f}, {0.95f, 0.76f, 0.12f}, 0.15f, 16, false);
 
     obj.setTRS(worldPos);
     scene.centerObjectPivot(id);
@@ -670,95 +477,29 @@ void buildAirportCafe(Scene& scene, const AirportGeometries& g,
                       const glm::vec3& worldPos, float rotY) {
     const std::size_t id = scene.addObject("Caffe' Terminal");
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = false;
+    obj.collidable = true; obj.colliderPerPart = false;
+    PartBuilder b{scene, id, g};
 
-    const glm::vec3 white(1.0f);
-    const glm::vec3 woodWarm(0.54f, 0.34f, 0.18f);
-    const glm::vec3 marbleTop(0.94f, 0.93f, 0.90f);
-    const glm::vec3 darkSteel(0.18f, 0.21f, 0.25f);
-    const glm::vec3 chrome(0.84f, 0.86f, 0.90f);
-    const glm::vec3 glassCol(0.68f, 0.88f, 0.96f);
+    const glm::vec3 woodFb(0.54f, 0.34f, 0.18f), marbleFb(0.94f, 0.93f, 0.90f);
+    const glm::vec3 darkSteel(0.18f, 0.21f, 0.25f), chrome(0.84f, 0.86f, 0.90f);
 
-    // Bancone bar principale in legno + piano superiore in marmo Carrara.
-    addBoxPart(scene, id, g.cube, "Bancone Legno Caffe'",
-               glm::vec3(0.0f, 0.55f, 0.0f), glm::vec3(5.4f, 1.10f, 1.15f),
-               woodTex ? white : woodWarm, glm::vec3(0.22f), 22.0f,
-               woodTex, glm::vec2(3.0f, 1.0f));
-    addBoxPart(scene, id, g.cube, "Piano Marmo Caffe'",
-               glm::vec3(0.0f, 1.14f, 0.05f), glm::vec3(5.6f, 0.09f, 1.32f),
-               marbleTex ? white : marbleTop, glm::vec3(0.80f), 96.0f,
-               marbleTex, glm::vec2(3.5f, 1.0f));
-    // Teca vetrata pasticceria (alta brillantezza per riflessi).
-    addBoxPart(scene, id, g.cube, "Vetrina Pasticceria",
-               glm::vec3(-1.35f, 1.52f, 0.08f), glm::vec3(1.8f, 0.68f, 0.78f),
-               glassCol, glm::vec3(1.0f), 140.0f);
-    // Macchina espresso cromata lucida.
-    addBoxPart(scene, id, g.cube, "Macchina Caffe' Cromata",
-               glm::vec3(1.35f, 1.48f, -0.10f), glm::vec3(0.95f, 0.62f, 0.55f),
-               chrome, glm::vec3(1.0f), 128.0f);
-
-    // Retro-bancone appoggiato alla parete Ovest (local Z = -2.18 -> contro X = -31.725).
-    addBoxPart(scene, id, g.cube, "Mobile Retro-Bar",
-               glm::vec3(0.0f, 0.48f, -2.18f), glm::vec3(5.2f, 0.96f, 0.64f),
-               woodTex ? white : woodWarm, glm::vec3(0.22f), 22.0f,
-               woodTex, glm::vec2(3.0f, 1.0f));
-    addBoxPart(scene, id, g.cube, "Piano Retro-Bar",
-               glm::vec3(0.0f, 0.99f, -2.16f), glm::vec3(5.3f, 0.07f, 0.70f),
-               marbleTex ? white : marbleTop, glm::vec3(0.75f), 88.0f,
-               marbleTex, glm::vec2(3.2f, 0.8f));
-
-    // Lavagna menu fissata a filo sulla parete Ovest (local Z = -2.47, zero fluttuazione!).
-    addBoxPart(scene, id, g.cube, "Cornice Menu Caffe'",
-               glm::vec3(0.0f, 2.70f, -2.47f), glm::vec3(4.05f, 2.28f, 0.08f),
-               darkSteel, glm::vec3(0.45f), 48.0f);
-    addBoxPart(scene, id, g.cube, "Display Menu Caffe'",
-               glm::vec3(0.0f, 2.70f, -2.41f), glm::vec3(3.84f, 2.16f, 0.04f),
-               cafeMenuTex ? white : darkSteel, glm::vec3(0.25f), 32.0f,
-               cafeMenuTex, glm::vec2(1.0f));
-
-    // 3 Sgabelli davanti al bancone con base circolare cromata a terra.
+    b.texBox("Bancone Legno Caffe'", {0, 0.55f, 0},     {5.4f, 1.10f, 1.15f}, woodTex,   {3.0f, 1}, woodFb,   0.22f, 22);
+    b.texBox("Piano Marmo Caffe'",   {0, 1.14f, 0.05f}, {5.6f, 0.09f, 1.32f}, marbleTex, {3.5f, 1}, marbleFb, 0.80f, 96);
+    b.box("Vetrina Pasticceria",     {-1.35f, 1.52f,  0.08f}, {1.8f, 0.68f, 0.78f}, {0.68f, 0.88f, 0.96f}, 1.0f, 140);
+    b.box("Macchina Caffe' Cromata", { 1.35f, 1.48f, -0.10f}, {0.95f, 0.62f, 0.55f}, chrome, 1.0f, 128);
+    // Retro-bancone e lavagna menu fissati a filo sulla parete Ovest (zero fluttuazione).
+    b.texBox("Mobile Retro-Bar",     {0, 0.48f, -2.18f}, {5.2f, 0.96f, 0.64f}, woodTex,   {3.0f, 1},    woodFb,   0.22f, 22);
+    b.texBox("Piano Retro-Bar",      {0, 0.99f, -2.16f}, {5.3f, 0.07f, 0.70f}, marbleTex, {3.2f, 0.8f}, marbleFb, 0.75f, 88);
+    b.box("Cornice Menu Caffe'",     {0, 2.70f, -2.47f}, {4.05f, 2.28f, 0.08f}, darkSteel, 0.45f, 48);
+    b.texBox("Display Menu Caffe'",  {0, 2.70f, -2.41f}, {3.84f, 2.16f, 0.04f}, cafeMenuTex, {1, 1}, darkSteel, 0.25f, 32);
     for (int s = -1; s <= 1; ++s) {
         const float sx = s * 1.55f;
-        addShapePart(scene, id, g.cylinder, "Base Sgabello",
-                     glm::vec3(sx, 0.03f, 1.12f), glm::vec3(0.0f), glm::vec3(0.22f, 0.03f, 0.22f),
-                     chrome, glm::vec3(0.90f), 110.0f);
-        addShapePart(scene, id, g.cylinder, "Gamba Sgabello",
-                     glm::vec3(sx, 0.36f, 1.12f), glm::vec3(0.0f), glm::vec3(0.055f, 0.36f, 0.055f),
-                     chrome, glm::vec3(0.90f), 110.0f);
-        addShapePart(scene, id, g.cylinder, "Seduta Sgabello",
-                     glm::vec3(sx, 0.74f, 1.12f), glm::vec3(0.0f), glm::vec3(0.24f, 0.06f, 0.24f),
-                     glm::vec3(0.76f, 0.20f, 0.18f), glm::vec3(0.45f), 40.0f);
+        b.shape(g.cylinder, "Base Sgabello",   {sx, 0.03f, 1.12f}, {0.22f, 0.03f, 0.22f}, chrome, 0.90f, 110);
+        b.shape(g.cylinder, "Gamba Sgabello",  {sx, 0.36f, 1.12f}, {0.055f, 0.36f, 0.055f}, chrome, 0.90f, 110);
+        b.shape(g.cylinder, "Seduta Sgabello", {sx, 0.74f, 1.12f}, {0.24f, 0.06f, 0.24f}, {0.76f, 0.20f, 0.18f}, 0.45f, 40);
     }
 
-    obj.setTRS(worldPos, glm::vec3(0.0f, rotY, 0.0f));
-    scene.centerObjectPivot(id);
-}
-
-void buildInfoKiosk(Scene& scene, const AirportGeometries& g,
-                    std::shared_ptr<Texture2D> marbleTex,
-                    const glm::vec3& worldPos, float rotY) {
-    const std::size_t id = scene.addObject("Banco Informazioni");
-    Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = false;
-
-    const glm::vec3 infoBlue(0.08f, 0.38f, 0.76f);
-    addBoxPart(scene, id, g.cube, "Corpo Info",
-               glm::vec3(0.0f, 0.55f, 0.0f), glm::vec3(3.2f, 1.10f, 1.05f),
-               infoBlue, glm::vec3(0.40f), 36.0f);
-    addBoxPart(scene, id, g.cube, "Piano Info",
-               glm::vec3(0.0f, 1.14f, 0.04f), glm::vec3(3.35f, 0.08f, 1.18f),
-               marbleTex ? glm::vec3(1.0f) : glm::vec3(0.95f, 0.96f, 0.98f),
-               glm::vec3(0.80f), 96.0f, marbleTex, glm::vec2(2.5f, 1.0f));
-    addShapePart(scene, id, g.cylinder, "Totem Info",
-                 glm::vec3(0.0f, 1.75f, -0.32f), glm::vec3(0.0f), glm::vec3(0.32f, 1.75f, 0.32f),
-                 infoBlue, glm::vec3(0.65f), 64.0f);
-    addShapePart(scene, id, g.sphere, "Sfera Insegna Info",
-                 glm::vec3(0.0f, 3.72f, -0.32f), glm::vec3(0.0f), glm::vec3(0.38f),
-                 glm::vec3(0.98f, 0.80f, 0.14f), glm::vec3(0.95f), 96.0f);
-
-    obj.setTRS(worldPos, glm::vec3(0.0f, rotY, 0.0f));
+    obj.setTRS(worldPos, {0, rotY, 0});
     scene.centerObjectPivot(id);
 }
 
@@ -766,22 +507,14 @@ void buildLuggageCluster(Scene& scene, const AirportGeometries& g,
                          const std::string& name, const glm::vec3& worldPos, float rotY) {
     const std::size_t id = scene.addObject(name);
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = false;
+    obj.collidable = true; obj.colliderPerPart = false;
+    PartBuilder b{scene, id, g};
 
-    const glm::vec3 metal(0.70f, 0.74f, 0.78f);
-    addBoxPart(scene, id, g.cube, "Trolley Grande",
-               glm::vec3(-0.35f, 0.44f, 0.0f), glm::vec3(0.55f, 0.82f, 0.32f),
-               glm::vec3(0.14f, 0.34f, 0.68f), glm::vec3(0.70f), 64.0f);
-    addBoxPart(scene, id, g.cube, "Maniglia Trolley",
-               glm::vec3(-0.35f, 1.02f, 0.0f), glm::vec3(0.28f, 0.34f, 0.05f),
-               metal, glm::vec3(0.90f), 96.0f);
-    addBoxPart(scene, id, g.cube, "Valigia Cabina",
-               glm::vec3(0.32f, 0.32f, 0.14f), glm::vec3(0.44f, 0.60f, 0.26f),
-               glm::vec3(0.84f, 0.22f, 0.18f), glm::vec3(0.65f), 56.0f,
-               nullptr, glm::vec2(1.0f), true, glm::vec3(0.0f, -22.0f, 0.0f));
+    b.box("Trolley Grande",  {-0.35f, 0.44f, 0},     {0.55f, 0.82f, 0.32f}, {0.14f, 0.34f, 0.68f}, 0.70f, 64);
+    b.box("Maniglia Trolley",{-0.35f, 1.02f, 0},     {0.28f, 0.34f, 0.05f}, {0.70f, 0.74f, 0.78f}, 0.90f, 96);
+    b.box("Valigia Cabina",  { 0.32f, 0.32f, 0.14f}, {0.44f, 0.60f, 0.26f}, {0.84f, 0.22f, 0.18f}, 0.65f, 56, true, {0, -22, 0});
 
-    obj.setTRS(worldPos, glm::vec3(0.0f, rotY, 0.0f));
+    obj.setTRS(worldPos, {0, rotY, 0});
     scene.centerObjectPivot(id);
 }
 
@@ -791,33 +524,18 @@ void buildLuggageCluster(Scene& scene, const AirportGeometries& g,
 void buildCheckInDesk(Scene& scene, const AirportGeometries& g,
                       std::shared_ptr<Texture2D> hazardTex,
                       std::shared_ptr<Texture2D> marbleTex,
-                      const std::string& name,
-                      const glm::vec3& worldPos) {
+                      const std::string& name, const glm::vec3& worldPos) {
     const std::size_t id = scene.addObject(name);
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = false;
+    obj.collidable = true; obj.colliderPerPart = false;
+    PartBuilder b{scene, id, g};
 
-    addBoxPart(scene, id, g.cube, "Corpo Banco",
-               glm::vec3(0.0f, 0.55f, 0.0f), glm::vec3(3.6f, 1.1f, 1.1f),
-               glm::vec3(0.14f, 0.24f, 0.38f), glm::vec3(0.20f), 18.0f);
-    addBoxPart(scene, id, g.cube, "Piano Superiore",
-               glm::vec3(0.0f, 1.14f, 0.05f), glm::vec3(3.75f, 0.08f, 1.25f),
-               marbleTex ? glm::vec3(1.0f) : glm::vec3(0.92f, 0.93f, 0.95f),
-               glm::vec3(0.75f), 96.0f, marbleTex, glm::vec2(2.8f, 1.0f));
-    addBoxPart(scene, id, g.cube, "Nastro Bagagli",
-               glm::vec3(2.35f, 0.18f, 0.0f), glm::vec3(1.1f, 0.36f, 1.0f),
-               hazardTex ? glm::vec3(1.0f) : glm::vec3(0.9f, 0.7f, 0.1f),
-               glm::vec3(0.15f), 16.0f, hazardTex, glm::vec2(2.0f, 1.0f));
-    addShapePart(scene, id, g.cylinder, "Supporto Monitor",
-                 glm::vec3(-0.6f, 1.32f, -0.15f), glm::vec3(0.0f), glm::vec3(0.05f, 0.16f, 0.05f),
-                 glm::vec3(0.20f, 0.22f, 0.25f), glm::vec3(0.80f), 96.0f);
-    addBoxPart(scene, id, g.cube, "Monitor Check-in",
-               glm::vec3(-0.6f, 1.56f, -0.15f), glm::vec3(0.68f, 0.42f, 0.06f),
-               glm::vec3(0.12f, 0.55f, 0.78f), glm::vec3(0.90f), 128.0f);
-    addBoxPart(scene, id, g.cube, "Divisorio Vetro",
-               glm::vec3(0.95f, 1.48f, 0.38f), glm::vec3(1.3f, 0.62f, 0.04f),
-               glm::vec3(0.65f, 0.85f, 0.96f), glm::vec3(0.95f), 140.0f);
+    b.box("Corpo Banco",        { 0.0f,  0.55f,  0.0f},  {3.6f, 1.1f, 1.1f},   {0.14f, 0.24f, 0.38f}, 0.20f, 18);
+    b.texBox("Piano Superiore", { 0.0f,  1.14f,  0.05f}, {3.75f, 0.08f, 1.25f}, marbleTex, {2.8f, 1}, {0.92f, 0.93f, 0.95f}, 0.75f, 96);
+    b.texBox("Nastro Bagagli",  { 2.35f, 0.18f,  0.0f},  {1.1f, 0.36f, 1.0f},  hazardTex, {2.0f, 1}, {0.9f, 0.7f, 0.1f}, 0.15f, 16);
+    b.shape(g.cylinder, "Supporto Monitor", {-0.6f, 1.32f, -0.15f}, {0.05f, 0.16f, 0.05f}, {0.20f, 0.22f, 0.25f}, 0.80f, 96);
+    b.box("Monitor Check-in",   {-0.6f,  1.56f, -0.15f}, {0.68f, 0.42f, 0.06f}, {0.12f, 0.55f, 0.78f}, 0.90f, 128);
+    b.box("Divisorio Vetro",    { 0.95f, 1.48f,  0.38f}, {1.3f, 0.62f, 0.04f},  {0.65f, 0.85f, 0.96f}, 0.95f, 140);
 
     obj.setTRS(worldPos);
     scene.centerObjectPivot(id);
@@ -831,35 +549,20 @@ void buildWaitingBench(Scene& scene, const AirportGeometries& g,
                        const std::string& name, const glm::vec3& worldPos, float rotY) {
     const std::size_t id = scene.addObject(name);
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = false;
+    obj.collidable = true; obj.colliderPerPart = false;
+    PartBuilder b{scene, id, g};
 
-    const glm::vec3 steel(0.62f, 0.66f, 0.70f);
-    const glm::vec3 seatBlue(0.14f, 0.32f, 0.58f);
-
-    addBoxPart(scene, id, g.cube, "Telaio Acciaio",
-               glm::vec3(0.0f, 0.36f, 0.0f), glm::vec3(3.2f, 0.08f, 0.12f),
-               steel, glm::vec3(0.85f), 96.0f);
-    addBoxPart(scene, id, g.cube, "Gamba Sinistra",
-               glm::vec3(-1.32f, 0.20f, 0.0f), glm::vec3(0.08f, 0.40f, 0.58f),
-               steel, glm::vec3(0.85f), 96.0f);
-    addBoxPart(scene, id, g.cube, "Gamba Destra",
-               glm::vec3(1.32f, 0.20f, 0.0f), glm::vec3(0.08f, 0.40f, 0.58f),
-               steel, glm::vec3(0.85f), 96.0f);
-
+    const glm::vec3 steel(0.62f, 0.66f, 0.70f), seatBlue(0.14f, 0.32f, 0.58f);
+    b.box("Telaio Acciaio", { 0.0f,  0.36f, 0}, {3.2f, 0.08f, 0.12f}, steel, 0.85f, 96);
+    b.box("Gamba Sinistra", {-1.32f, 0.20f, 0}, {0.08f, 0.40f, 0.58f}, steel, 0.85f, 96);
+    b.box("Gamba Destra",   { 1.32f, 0.20f, 0}, {0.08f, 0.40f, 0.58f}, steel, 0.85f, 96);
     for (int i = 0; i < 4; ++i) {
         const float ox = -1.17f + i * 0.78f;
-        addBoxPart(scene, id, g.cube, "Seduta " + std::to_string(i + 1),
-                   glm::vec3(ox, 0.46f, 0.04f), glm::vec3(0.68f, 0.10f, 0.54f),
-                   fabricTex ? glm::vec3(1.0f) : seatBlue, glm::vec3(0.22f), 22.0f,
-                   fabricTex, glm::vec2(1.0f, 1.0f));
-        addBoxPart(scene, id, g.cube, "Schienale " + std::to_string(i + 1),
-                   glm::vec3(ox, 0.78f, -0.22f), glm::vec3(0.68f, 0.56f, 0.09f),
-                   fabricTex ? glm::vec3(1.0f) : seatBlue, glm::vec3(0.22f), 22.0f,
-                   fabricTex, glm::vec2(1.0f, 1.0f));
+        b.texBox("Seduta " + std::to_string(i + 1),    {ox, 0.46f,  0.04f}, {0.68f, 0.10f, 0.54f}, fabricTex, {1, 1}, seatBlue, 0.22f, 22);
+        b.texBox("Schienale " + std::to_string(i + 1), {ox, 0.78f, -0.22f}, {0.68f, 0.56f, 0.09f}, fabricTex, {1, 1}, seatBlue, 0.22f, 22);
     }
 
-    obj.setTRS(worldPos, glm::vec3(0.0f, rotY, 0.0f));
+    obj.setTRS(worldPos, {0, rotY, 0});
     scene.centerObjectPivot(id);
 }
 
@@ -872,137 +575,62 @@ void buildHangar(Scene& scene, const AirportGeometries& g,
                  std::shared_ptr<Texture2D> hazardTex) {
     const std::size_t id = scene.addObject("Hangar Aeronautico");
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = true; // Pareti e portoni collidibili, interno e varco di 20m percorribili!
+    obj.collidable = true; obj.colliderPerPart = true;
+    PartBuilder b{scene, id, g};
 
-    const glm::vec3 white(1.0f);
-    const glm::vec3 steelBeam(0.24f, 0.29f, 0.36f);
-    const glm::vec3 doorBlue(0.20f, 0.34f, 0.52f);
+    const glm::vec3 steelBeam(0.24f, 0.29f, 0.36f), doorBlue(0.20f, 0.34f, 0.52f), wallFb(0.58f, 0.64f, 0.70f);
+    b.texBox("Pavimento Cemento Hangar", {-72, 0.025f, -17}, {32, 0.05f, 30}, hangarFloorTex, {9, 9}, {0.58f, 0.60f, 0.62f}, 0.28f, 32, false);
+    b.texBox("Parete Fondo Hangar",      {-88, 6.25f,  -17}, {0.55f, 12.5f, 30.5f}, corrugatedTex, {8, 3}, wallFb, 0.45f, 42, true);
+    b.texBox("Parete Nord Hangar",       {-72, 6.25f,  -32}, {32.5f, 12.5f, 0.55f}, corrugatedTex, {8, 3}, wallFb, 0.45f, 42, true);
+    b.texBox("Parete Sud Hangar",        {-72, 6.25f,   -2}, {32.5f, 12.5f, 0.55f}, corrugatedTex, {8, 3}, wallFb, 0.45f, 42, true);
 
-    // Pavimento industriale in cemento (32m x 30m, tiling 9 x 9, non collidibile).
-    addBoxPart(scene, id, g.cube, "Pavimento Cemento Hangar",
-               glm::vec3(-72.0f, 0.025f, -17.0f), glm::vec3(32.0f, 0.05f, 30.0f),
-               hangarFloorTex ? white : glm::vec3(0.58f, 0.60f, 0.62f),
-               glm::vec3(0.28f), 32.0f, hangarFloorTex, glm::vec2(9.0f, 9.0f), false);
+    // Portelloni scorrevoli a Est (varco centrale aperto di 20m) + fasce sicurezza giallo/nere.
+    for (float pz : { -29.5f, -4.5f }) {
+        const std::string side = (pz < -17.0f) ? "Nord" : "Sud";
+        b.tintedTexBox("Portellone " + side + " Hangar",      {-56, 5.1f, pz},    {0.50f, 10.2f, 5.0f}, corrugatedTex, {1.8f, 2.5f}, doorBlue, doorBlue, 0.55f, 56, true);
+        b.texBox("Bordo Sicurezza Portellone " + side,        {-55.70f, 0.5f, pz},{0.08f, 1.0f, 4.95f}, hazardTex, {5, 1}, {0.95f, 0.75f, 0.1f}, 0.15f, 16, false);
+    }
 
-    // Parete Ovest (fondo hangar, X = -88).
-    addBoxPart(scene, id, g.cube, "Parete Fondo Hangar",
-               glm::vec3(-88.0f, 6.25f, -17.0f), glm::vec3(0.55f, 12.5f, 30.5f),
-               corrugatedTex ? white : glm::vec3(0.58f, 0.64f, 0.70f),
-               glm::vec3(0.45f), 42.0f, corrugatedTex, glm::vec2(8.0f, 3.0f), true);
-
-    // Parete Nord (Z = -32).
-    addBoxPart(scene, id, g.cube, "Parete Nord Hangar",
-               glm::vec3(-72.0f, 6.25f, -32.0f), glm::vec3(32.5f, 12.5f, 0.55f),
-               corrugatedTex ? white : glm::vec3(0.58f, 0.64f, 0.70f),
-               glm::vec3(0.45f), 42.0f, corrugatedTex, glm::vec2(8.0f, 3.0f), true);
-
-    // Parete Sud (Z = -2).
-    addBoxPart(scene, id, g.cube, "Parete Sud Hangar",
-               glm::vec3(-72.0f, 6.25f, -2.0f), glm::vec3(32.5f, 12.5f, 0.55f),
-               corrugatedTex ? white : glm::vec3(0.58f, 0.64f, 0.70f),
-               glm::vec3(0.45f), 42.0f, corrugatedTex, glm::vec2(8.0f, 3.0f), true);
-
-    // Grandi portelloni scorrevoli a Est (X = -56), varco centrale aperto di 20m (Z in [-27, -7]).
-    addBoxPart(scene, id, g.cube, "Portellone Nord Hangar",
-               glm::vec3(-56.0f, 5.1f, -29.5f), glm::vec3(0.50f, 10.2f, 5.0f),
-               doorBlue, glm::vec3(0.55f), 56.0f, corrugatedTex, glm::vec2(1.8f, 2.5f), true);
-    addBoxPart(scene, id, g.cube, "Portellone Sud Hangar",
-               glm::vec3(-56.0f, 5.1f, -4.5f), glm::vec3(0.50f, 10.2f, 5.0f),
-               doorBlue, glm::vec3(0.55f), 56.0f, corrugatedTex, glm::vec2(1.8f, 2.5f), true);
-
-    // Fasce di sicurezza giallo/nere ai bordi dei portelloni.
-    addBoxPart(scene, id, g.cube, "Bordo Sicurezza Portellone Nord",
-               glm::vec3(-55.70f, 0.50f, -29.5f), glm::vec3(0.08f, 1.0f, 4.95f),
-               hazardTex ? white : glm::vec3(0.95f, 0.75f, 0.1f),
-               glm::vec3(0.15f), 16.0f, hazardTex, glm::vec2(5.0f, 1.0f), false);
-    addBoxPart(scene, id, g.cube, "Bordo Sicurezza Portellone Sud",
-               glm::vec3(-55.70f, 0.50f, -4.5f), glm::vec3(0.08f, 1.0f, 4.95f),
-               hazardTex ? white : glm::vec3(0.95f, 0.75f, 0.1f),
-               glm::vec3(0.15f), 16.0f, hazardTex, glm::vec2(5.0f, 1.0f), false);
-
-    // Architrave + copertura + 5 capriate metalliche.
-    addBoxPart(scene, id, g.cube, "Architrave Hangar",
-               glm::vec3(-56.0f, 11.35f, -17.0f), glm::vec3(0.80f, 2.3f, 30.8f),
-               steelBeam, glm::vec3(0.60f), 64.0f, nullptr, glm::vec2(1.0f), false);
-    addBoxPart(scene, id, g.cube, "Copertura Hangar",
-               glm::vec3(-72.0f, 12.75f, -17.0f), glm::vec3(33.4f, 0.45f, 31.4f),
-               glm::vec3(0.32f, 0.37f, 0.44f), glm::vec3(0.45f), 40.0f,
-               nullptr, glm::vec2(1.0f), false);
-
+    b.box("Architrave Hangar", {-56, 11.35f, -17}, {0.80f, 2.3f, 30.8f}, steelBeam, 0.60f, 64, false);
+    b.box("Copertura Hangar",  {-72, 12.75f, -17}, {33.4f, 0.45f, 31.4f}, {0.32f, 0.37f, 0.44f}, 0.45f, 40, false);
     for (int k = 0; k < 5; ++k) {
         const float bx = -84.0f + k * 6.0f;
-        addBoxPart(scene, id, g.cube, "Capriata " + std::to_string(k + 1),
-                   glm::vec3(bx, 11.95f, -17.0f), glm::vec3(0.42f, 0.75f, 29.5f),
-                   steelBeam, glm::vec3(0.65f), 72.0f, nullptr, glm::vec2(1.0f), false);
-        // Plafoniere industriali appese alle capriate dell'Hangar.
-        for (float lz : { -24.0f, -10.0f }) {
-            Instance& lamp = addBoxPart(scene, id, g.cube, "Faro Soffitto Hangar",
-                                        glm::vec3(bx, 11.42f, lz), glm::vec3(0.65f, 0.16f, 2.2f),
-                                        glm::vec3(0.96f, 0.98f, 1.0f), glm::vec3(0.0f), 1.0f,
-                                        nullptr, glm::vec2(1.0f), false);
-            lamp.material.lighting = false;
-        }
+        b.box("Capriata " + std::to_string(k + 1), {bx, 11.95f, -17}, {0.42f, 0.75f, 29.5f}, steelBeam, 0.65f, 72, false);
+        for (float lz : { -24.0f, -10.0f })
+            b.lamp("Faro Soffitto Hangar", {bx, 11.42f, lz}, {0.65f, 0.16f, 2.2f}, {0.96f, 0.98f, 1.0f});
     }
 
     scene.centerObjectPivot(id);
 }
 
 // =============================================================================
-// 5b. ATTREZZATURE INTERNE HANGAR (SCAFFALI, SCALA MANUTENZIONE, GENERATORE GPU)
+// 5b. ATTREZZATURE INTERNE HANGAR (SCAFFALI, GENERATORE GPU)
 // =============================================================================
 void buildIndustrialRack(Scene& scene, const AirportGeometries& g,
                          std::shared_ptr<Texture2D> woodTex,
                          const std::string& name, const glm::vec3& worldPos, float rotY) {
     const std::size_t id = scene.addObject(name);
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = false;
+    obj.collidable = true; obj.colliderPerPart = false;
+    PartBuilder b{scene, id, g};
 
-    const glm::vec3 steel(0.24f, 0.28f, 0.34f);
-    const glm::vec3 shelfOrange(0.86f, 0.42f, 0.10f);
+    for (float mx : { -2.3f, 2.3f })
+        for (float mz : { -0.52f, 0.52f })
+            b.box("Montante Scaffale", {mx, 1.85f, mz}, {0.10f, 3.70f, 0.10f}, {0.24f, 0.28f, 0.34f}, 0.70f, 64);
 
-    // 4 montanti verticali in acciaio.
-    for (float mx : { -2.3f, 2.3f }) {
-        for (float mz : { -0.52f, 0.52f }) {
-            addBoxPart(scene, id, g.cube, "Montante Scaffale",
-                       glm::vec3(mx, 1.85f, mz), glm::vec3(0.10f, 3.70f, 0.10f),
-                       steel, glm::vec3(0.70f), 64.0f);
-        }
-    }
-    // 4 ripiani metallici caricati con casse ricambi e taniche.
     const float shelfY[4] = { 0.45f, 1.35f, 2.25f, 3.15f };
-    for (int s = 0; s < 4; ++s) {
-        addBoxPart(scene, id, g.cube, "Ripiano " + std::to_string(s + 1),
-                   glm::vec3(0.0f, shelfY[s], 0.0f), glm::vec3(4.7f, 0.08f, 1.10f),
-                   shelfOrange, glm::vec3(0.45f), 40.0f);
-    }
-    // Cassette e ricambi sui ripiani (varieta' cromatica e materiale).
-    addBoxPart(scene, id, g.cube, "Cassa Ricambi Blu",
-               glm::vec3(-1.35f, 0.78f, 0.0f), glm::vec3(1.1f, 0.58f, 0.80f),
-               glm::vec3(0.14f, 0.36f, 0.68f), glm::vec3(0.45f), 36.0f);
-    addBoxPart(scene, id, g.cube, "Cassa Ricambi Grigia",
-               glm::vec3(0.25f, 0.74f, 0.0f), glm::vec3(1.2f, 0.50f, 0.78f),
-               glm::vec3(0.56f, 0.60f, 0.64f), glm::vec3(0.65f), 56.0f);
-    addShapePart(scene, id, g.cylinder, "Tanica Olio Gialla",
-                 glm::vec3(1.65f, 0.82f, 0.0f), glm::vec3(0.0f), glm::vec3(0.28f, 0.34f, 0.28f),
-                 glm::vec3(0.94f, 0.74f, 0.10f), glm::vec3(0.75f), 48.0f);
-    addBoxPart(scene, id, g.cube, "Cassetta Rossa Ripiano",
-               glm::vec3(-1.10f, 1.66f, 0.0f), glm::vec3(0.95f, 0.52f, 0.72f),
-               glm::vec3(0.82f, 0.16f, 0.16f), glm::vec3(0.80f), 64.0f);
-    addBoxPart(scene, id, g.cube, "Scatola Legno Ricambi",
-               glm::vec3(0.85f, 1.70f, 0.0f), glm::vec3(1.35f, 0.62f, 0.82f),
-               woodTex ? glm::vec3(0.92f, 0.88f, 0.82f) : glm::vec3(0.68f, 0.52f, 0.32f),
-               glm::vec3(0.15f), 14.0f, woodTex, glm::vec2(1.5f, 1.0f));
-    addShapePart(scene, id, g.cylinder, "Cilindro Idraulico Acciaio",
-                 glm::vec3(-0.45f, 2.53f, 0.0f), glm::vec3(0.0f, 0.0f, 90.0f),
-                 glm::vec3(0.24f, 0.85f, 0.24f),
-                 glm::vec3(0.78f, 0.82f, 0.86f), glm::vec3(0.95f), 110.0f);
-    addBoxPart(scene, id, g.cube, "Cassa Alta Sicurezza",
-               glm::vec3(1.25f, 2.60f, 0.0f), glm::vec3(1.1f, 0.62f, 0.78f),
-               glm::vec3(0.18f, 0.48f, 0.32f), glm::vec3(0.35f), 28.0f);
+    for (int s = 0; s < 4; ++s)
+        b.box("Ripiano " + std::to_string(s + 1), {0, shelfY[s], 0}, {4.7f, 0.08f, 1.10f}, {0.86f, 0.42f, 0.10f}, 0.45f, 40);
 
-    obj.setTRS(worldPos, glm::vec3(0.0f, rotY, 0.0f));
+    b.box("Cassa Ricambi Blu",      {-1.35f, 0.78f, 0}, {1.1f,  0.58f, 0.80f}, {0.14f, 0.36f, 0.68f}, 0.45f, 36);
+    b.box("Cassa Ricambi Grigia",   { 0.25f, 0.74f, 0}, {1.2f,  0.50f, 0.78f}, {0.56f, 0.60f, 0.64f}, 0.65f, 56);
+    b.shape(g.cylinder, "Tanica Olio Gialla", {1.65f, 0.82f, 0}, {0.28f, 0.34f, 0.28f}, {0.94f, 0.74f, 0.10f}, 0.75f, 48);
+    b.box("Cassetta Rossa Ripiano", {-1.10f, 1.66f, 0}, {0.95f, 0.52f, 0.72f}, {0.82f, 0.16f, 0.16f}, 0.80f, 64);
+    b.tintedTexBox("Scatola Legno Ricambi", {0.85f, 1.70f, 0}, {1.35f, 0.62f, 0.82f}, woodTex, {1.5f, 1}, {0.92f, 0.88f, 0.82f}, {0.68f, 0.52f, 0.32f}, 0.15f, 14);
+    b.shape(g.cylinder, "Cilindro Idraulico Acciaio", {-0.45f, 2.53f, 0}, {0.24f, 0.85f, 0.24f}, {0.78f, 0.82f, 0.86f}, 0.95f, 110, true, {0, 0, 90});
+    b.box("Cassa Alta Sicurezza",   { 1.25f, 2.60f, 0}, {1.1f,  0.62f, 0.78f}, {0.18f, 0.48f, 0.32f}, 0.35f, 28);
+
+    obj.setTRS(worldPos, {0, rotY, 0});
     scene.centerObjectPivot(id);
 }
 
@@ -1011,36 +639,19 @@ void buildGroundPowerUnit(Scene& scene, const AirportGeometries& g,
                           const glm::vec3& worldPos, float rotY) {
     const std::size_t id = scene.addObject("Generatore GPU Hangar");
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = false;
+    obj.collidable = true; obj.colliderPerPart = false;
+    PartBuilder b{scene, id, g};
 
-    const glm::vec3 gpuYellow(0.95f, 0.72f, 0.10f);
     const glm::vec3 darkSteel(0.18f, 0.20f, 0.24f);
+    b.box("Carrozzeria GPU",       { 0.0f,  0.85f, 0.0f},  {2.4f, 1.15f, 1.35f}, {0.95f, 0.72f, 0.10f}, 0.65f, 56);
+    b.texBox("Fascia Sicurezza GPU",{ 0.0f, 0.36f, 0.69f}, {2.35f, 0.22f, 0.04f}, hazardTex, {4, 0.5f}, darkSteel, 0.15f, 16);
+    b.box("Quadro Comandi GPU",    { 1.22f, 0.92f, 0.0f},  {0.06f, 0.55f, 0.85f}, darkSteel, 0.75f, 80);
+    b.shape(g.cylinder, "Scarico GPU", {-0.85f, 1.68f, -0.35f}, {0.07f, 0.32f, 0.07f}, {0.62f, 0.65f, 0.68f}, 0.90f, 110);
+    for (float wx : { -0.82f, 0.82f })
+        for (float wz : { -0.68f, 0.68f })
+            b.shape(g.cylinder, "Ruota GPU", {wx, 0.26f, wz}, {0.26f, 0.11f, 0.26f}, {0.10f, 0.10f, 0.12f}, 0.15f, 14, true, {90, 0, 0});
 
-    // Telaio + carrozzeria gialla generatore aeroportuale + 4 ruote + tubo scarico.
-    addBoxPart(scene, id, g.cube, "Carrozzeria GPU",
-               glm::vec3(0.0f, 0.85f, 0.0f), glm::vec3(2.4f, 1.15f, 1.35f),
-               gpuYellow, glm::vec3(0.65f), 56.0f);
-    addBoxPart(scene, id, g.cube, "Fascia Sicurezza GPU",
-               glm::vec3(0.0f, 0.36f, 0.69f), glm::vec3(2.35f, 0.22f, 0.04f),
-               hazardTex ? glm::vec3(1.0f) : darkSteel,
-               glm::vec3(0.15f), 16.0f, hazardTex, glm::vec2(4.0f, 0.5f));
-    addBoxPart(scene, id, g.cube, "Quadro Comandi GPU",
-               glm::vec3(1.22f, 0.92f, 0.0f), glm::vec3(0.06f, 0.55f, 0.85f),
-               darkSteel, glm::vec3(0.75f), 80.0f);
-    addShapePart(scene, id, g.cylinder, "Scarico GPU",
-                 glm::vec3(-0.85f, 1.68f, -0.35f), glm::vec3(0.0f), glm::vec3(0.07f, 0.32f, 0.07f),
-                 glm::vec3(0.62f, 0.65f, 0.68f), glm::vec3(0.90f), 110.0f);
-    for (float wx : { -0.82f, 0.82f }) {
-        for (float wz : { -0.68f, 0.68f }) {
-            addShapePart(scene, id, g.cylinder, "Ruota GPU",
-                         glm::vec3(wx, 0.26f, wz), glm::vec3(90.0f, 0.0f, 0.0f),
-                         glm::vec3(0.26f, 0.11f, 0.26f),
-                         glm::vec3(0.10f, 0.10f, 0.12f), glm::vec3(0.15f), 14.0f);
-        }
-    }
-
-    obj.setTRS(worldPos, glm::vec3(0.0f, rotY, 0.0f));
+    obj.setTRS(worldPos, {0, rotY, 0});
     scene.centerObjectPivot(id);
 }
 
@@ -1048,33 +659,18 @@ void buildGroundPowerUnit(Scene& scene, const AirportGeometries& g,
 // 6. VETRINA SPECULARE NELL'HANGAR (CONFRONTO FLAT/GOURAUD/PHONG & BLINN-PHONG)
 // =============================================================================
 void buildSpecularShowcase(Scene& scene, const AirportGeometries& g,
-                           std::shared_ptr<Texture2D> hazardTex,
-                           const glm::vec3& worldPos) {
+                           std::shared_ptr<Texture2D> hazardTex, const glm::vec3& worldPos) {
     const std::size_t id = scene.addObject("Vetrina Turbina Speculare");
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = false;
+    obj.collidable = true; obj.colliderPerPart = false;
+    PartBuilder b{scene, id, g};
 
-    addBoxPart(scene, id, g.cube, "Basamento Sicurezza",
-               glm::vec3(0.0f, 0.22f, 0.0f), glm::vec3(2.4f, 0.44f, 2.4f),
-               hazardTex ? glm::vec3(1.0f) : glm::vec3(0.9f, 0.72f, 0.1f),
-               glm::vec3(0.15f), 14.0f, hazardTex, glm::vec2(3.0f, 0.6f));
-    addShapePart(scene, id, g.cylinder, "Colonna Supporto",
-                 glm::vec3(0.0f, 0.85f, 0.0f), glm::vec3(0.0f), glm::vec3(0.48f, 0.45f, 0.48f),
-                 glm::vec3(0.24f, 0.27f, 0.32f), glm::vec3(0.55f), 32.0f);
-
-    addShapePart(scene, id, g.sphere, "Cupola Turbina (Confronto Shading)",
-                 glm::vec3(0.0f, 2.05f, 0.0f), glm::vec3(0.0f), glm::vec3(0.95f),
-                 glm::vec3(0.16f, 0.46f, 0.78f), glm::vec3(1.0f, 1.0f, 1.0f), 32.0f);
-
-    addShapePart(scene, id, g.torus, "Anello Turbina Acciaio",
-                 glm::vec3(0.0f, 2.05f, 0.0f), glm::vec3(68.0f, 20.0f, 0.0f),
-                 glm::vec3(1.18f, 0.85f, 1.18f),
-                 glm::vec3(0.76f, 0.80f, 0.85f), glm::vec3(1.0f, 1.0f, 1.0f), 64.0f);
-
-    addShapePart(scene, id, g.torus, "Anello Rame Sensore",
-                 glm::vec3(0.0f, 1.32f, 0.0f), glm::vec3(0.0f), glm::vec3(0.72f, 0.45f, 0.72f),
-                 glm::vec3(0.84f, 0.56f, 0.20f), glm::vec3(1.0f, 0.88f, 0.62f), 48.0f);
+    b.texBox("Basamento Sicurezza", {0, 0.22f, 0}, {2.4f, 0.44f, 2.4f}, hazardTex, {3, 0.6f}, {0.9f, 0.72f, 0.1f}, 0.15f, 14);
+    b.shape(g.cylinder, "Colonna Supporto", {0, 0.85f, 0}, {0.48f, 0.45f, 0.48f}, {0.24f, 0.27f, 0.32f}, 0.55f, 32);
+    b.shape(g.sphere,   "Cupola Turbina (Confronto Shading)", {0, 2.05f, 0}, glm::vec3(0.95f), {0.16f, 0.46f, 0.78f}, 1.0f, 32);
+    b.shape(g.torus,    "Anello Turbina Acciaio", {0, 2.05f, 0}, {1.18f, 0.85f, 1.18f}, {0.76f, 0.80f, 0.85f}, 1.0f, 64, true, {68, 20, 0});
+    addShapePart(scene, id, g.torus, "Anello Rame Sensore", {0, 1.32f, 0}, {0, 0, 0}, {0.72f, 0.45f, 0.72f},
+                 {0.84f, 0.56f, 0.20f}, {1.0f, 0.88f, 0.62f}, 48.0f);
 
     obj.setTRS(worldPos);
     scene.centerObjectPivot(id);
@@ -1084,33 +680,18 @@ void buildSpecularShowcase(Scene& scene, const AirportGeometries& g,
 // 7. BANCO MANUTENZIONE HANGAR (OGGETTO COMPOSTO)
 // =============================================================================
 void buildMaintenanceBench(Scene& scene, const AirportGeometries& g,
-                           std::shared_ptr<Texture2D> woodTex,
-                           const glm::vec3& worldPos) {
+                           std::shared_ptr<Texture2D> woodTex, const glm::vec3& worldPos) {
     const std::size_t id = scene.addObject("Banco Manutenzione");
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = false;
+    obj.collidable = true; obj.colliderPerPart = false;
+    PartBuilder b{scene, id, g};
 
-    const glm::vec3 steel(0.30f, 0.34f, 0.38f);
-    addBoxPart(scene, id, g.cube, "Piano Legno",
-               glm::vec3(0.0f, 0.96f, 0.0f), glm::vec3(3.6f, 0.12f, 1.15f),
-               woodTex ? glm::vec3(1.0f) : glm::vec3(0.62f, 0.42f, 0.22f),
-               glm::vec3(0.22f), 20.0f, woodTex, glm::vec2(2.5f, 1.0f));
-    const float lx[2] = {-1.65f, 1.65f};
-    const float lz[2] = {-0.46f, 0.46f};
-    for (int i = 0; i < 2; ++i)
-        for (int j = 0; j < 2; ++j)
-            addBoxPart(scene, id, g.cube, "Gamba Banco",
-                       glm::vec3(lx[i], 0.45f, lz[j]), glm::vec3(0.10f, 0.90f, 0.10f),
-                       steel, glm::vec3(0.65f), 64.0f);
-
-    addBoxPart(scene, id, g.cube, "Cassettiera Attrezzi",
-               glm::vec3(-0.75f, 0.42f, 0.0f), glm::vec3(1.1f, 0.84f, 0.86f),
-               glm::vec3(0.78f, 0.14f, 0.14f), glm::vec3(0.85f), 64.0f);
-
-    addShapePart(scene, id, g.cylinder, "Fusto Lubrificante",
-                 glm::vec3(2.45f, 0.56f, 0.0f), glm::vec3(0.0f), glm::vec3(0.38f, 0.56f, 0.38f),
-                 glm::vec3(0.92f, 0.72f, 0.10f), glm::vec3(0.75f), 48.0f);
+    b.texBox("Piano Legno", {0, 0.96f, 0}, {3.6f, 0.12f, 1.15f}, woodTex, {2.5f, 1}, {0.62f, 0.42f, 0.22f}, 0.22f, 20);
+    for (float lx : { -1.65f, 1.65f })
+        for (float lz : { -0.46f, 0.46f })
+            b.box("Gamba Banco", {lx, 0.45f, lz}, {0.10f, 0.90f, 0.10f}, {0.30f, 0.34f, 0.38f}, 0.65f, 64);
+    b.box("Cassettiera Attrezzi", {-0.75f, 0.42f, 0}, {1.1f, 0.84f, 0.86f}, {0.78f, 0.14f, 0.14f}, 0.85f, 64);
+    b.shape(g.cylinder, "Fusto Lubrificante", {2.45f, 0.56f, 0}, {0.38f, 0.56f, 0.38f}, {0.92f, 0.72f, 0.10f}, 0.75f, 48);
 
     obj.setTRS(worldPos);
     scene.centerObjectPivot(id);
@@ -1125,158 +706,68 @@ void buildControlTower(Scene& scene, const AirportGeometries& g,
                        const glm::vec3& worldPos) {
     const std::size_t id = scene.addObject("Torre di Controllo ATC");
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = true; // Solo il basamento a terra blocca la camminata; la cabina alta no!
+    obj.collidable = true; obj.colliderPerPart = true; // Solo il basamento a terra blocca la camminata!
+    PartBuilder b{scene, id, g};
 
-    const glm::vec3 white(1.0f);
-    const glm::vec3 lightConcrete(0.88f, 0.90f, 0.93f);
-    const glm::vec3 darkSteel(0.18f, 0.22f, 0.28f);
-    const glm::vec3 midSteel(0.34f, 0.40f, 0.48f);
-    const glm::vec3 accentBlue(0.08f, 0.36f, 0.72f);
-    const glm::vec3 glassCab(0.12f, 0.34f, 0.56f);
-    const glm::vec3 beaconRed(0.95f, 0.14f, 0.12f);
+    const glm::vec3 concrete(0.88f, 0.90f, 0.93f), darkSteel(0.18f, 0.22f, 0.28f);
+    const glm::vec3 midSteel(0.34f, 0.40f, 0.48f), accentBlue(0.08f, 0.36f, 0.72f);
+    const glm::vec3 glassCab(0.12f, 0.34f, 0.56f), beaconRed(0.95f, 0.14f, 0.12f);
 
-    // A. Basamento tecnico moderno a 2 livelli con ingresso vetrato lato Piazzale (-X).
-    addBoxPart(scene, id, g.cube, "Basamento Inferiore ATC",
-               glm::vec3(0.0f, 1.8f, 0.0f), glm::vec3(11.0f, 3.6f, 11.0f),
-               wallTex ? white : lightConcrete,
-               glm::vec3(0.22f), 24.0f, wallTex, glm::vec2(3.5f, 1.2f), true);
-    addBoxPart(scene, id, g.cube, "Fascia Blu Basamento",
-               glm::vec3(0.0f, 3.65f, 0.0f), glm::vec3(11.3f, 0.35f, 11.3f),
-               accentBlue, glm::vec3(0.65f), 72.0f, nullptr, glm::vec2(1.0f), false);
-    addBoxPart(scene, id, g.cube, "Ingresso Vetrato ATC",
-               glm::vec3(-5.55f, 1.45f, 0.0f), glm::vec3(0.12f, 2.7f, 4.4f),
-               glassCab, glm::vec3(0.95f), 128.0f, nullptr, glm::vec2(1.0f), false);
-    addBoxPart(scene, id, g.cube, "Pensilina Ingresso ATC",
-               glm::vec3(-6.45f, 3.05f, 0.0f), glm::vec3(2.2f, 0.22f, 5.2f),
-               darkSteel, glm::vec3(0.70f), 72.0f, nullptr, glm::vec2(1.0f), false);
+    // A. Basamento tecnico a 2 livelli + ingresso vetrato lato Piazzale (-X).
+    b.texBox("Basamento Inferiore ATC", {0, 1.8f, 0},  {11.0f, 3.6f, 11.0f}, wallTex, {3.5f, 1.2f}, concrete, 0.22f, 24, true);
+    b.box("Fascia Blu Basamento",       {0, 3.65f, 0}, {11.3f, 0.35f, 11.3f}, accentBlue, 0.65f, 72, false);
+    b.box("Ingresso Vetrato ATC",       {-5.55f, 1.45f, 0}, {0.12f, 2.7f, 4.4f}, glassCab, 0.95f, 128, false);
+    b.box("Pensilina Ingresso ATC",     {-6.45f, 3.05f, 0}, {2.2f, 0.22f, 5.2f}, darkSteel, 0.70f, 72, false);
+    b.tintedTexBox("Podio Tecnico ATC", {0, 5.1f, 0}, {7.6f, 2.6f, 7.6f}, corrugatedTex, {3, 1}, {0.84f, 0.88f, 0.92f}, midSteel, 0.45f, 48, false);
 
-    // Secondo livello tecnico del basamento (sopra altezza umana).
-    addBoxPart(scene, id, g.cube, "Podio Tecnico ATC",
-               glm::vec3(0.0f, 5.1f, 0.0f), glm::vec3(7.6f, 2.6f, 7.6f),
-               corrugatedTex ? glm::vec3(0.84f, 0.88f, 0.92f) : midSteel,
-               glm::vec3(0.45f), 48.0f, corrugatedTex, glm::vec2(3.0f, 1.0f), false);
+    // B. Fusto con 4 costolature, ascensore panoramico vetrato e anelli strutturali.
+    b.texBox("Fusto Centrale ATC", {0, 14.4f, 0}, {4.2f, 16.2f, 4.2f}, wallTex, {1.6f, 5.5f}, concrete, 0.28f, 28, false);
+    for (int sx : {-1, 1})
+        for (int sz : {-1, 1})
+            b.box("Costolatura Acciaio", {sx * 2.15f, 14.4f, sz * 2.15f}, {0.58f, 16.4f, 0.58f}, darkSteel, 0.75f, 84, false);
+    b.box("Vano Ascensore Vetrato", {-2.22f, 14.4f, 0}, {0.32f, 15.2f, 1.9f}, glassCab, 1.0f, 140, false);
+    for (float ry : { 9.5f, 14.5f, 19.5f })
+        b.box("Anello Strutturale Fusto", {0, ry, 0}, {4.9f, 0.35f, 4.9f}, midSteel, 0.65f, 64, false);
 
-    // B. Fusto slanciato con 4 costolature d'acciaio e vano ascensore panoramico vetrato (-X).
-    addBoxPart(scene, id, g.cube, "Fusto Centrale ATC",
-               glm::vec3(0.0f, 14.4f, 0.0f), glm::vec3(4.2f, 16.2f, 4.2f),
-               wallTex ? white : lightConcrete,
-               glm::vec3(0.28f), 28.0f, wallTex, glm::vec2(1.6f, 5.5f), false);
-
-    // 4 costolature verticali metalliche agli spigoli del fusto.
-    const float ribOff = 2.15f;
-    for (int sx : {-1, 1}) {
-        for (int sz : {-1, 1}) {
-            addBoxPart(scene, id, g.cube, "Costolatura Acciaio",
-                       glm::vec3(sx * ribOff, 14.4f, sz * ribOff), glm::vec3(0.58f, 16.4f, 0.58f),
-                       darkSteel, glm::vec3(0.75f), 84.0f, nullptr, glm::vec2(1.0f), false);
-        }
+    // C. Collo, ballatoio, 4 puntoni diagonali e ringhiera perimetrale.
+    b.shape(g.cylinder, "Collo Inferiore Cabina", {0, 22.8f,  0}, {3.6f, 0.65f, 3.6f}, midSteel, 0.65f, 64, false);
+    b.shape(g.cylinder, "Piattaforma Ballatoio",  {0, 23.75f, 0}, {5.6f, 0.42f, 5.6f}, darkSteel, 0.75f, 80, false);
+    for (float deg : { 0.0f, 90.0f, 180.0f, 270.0f }) {
+        const float r = glm::radians(deg);
+        b.box("Puntone Cabina", {std::cos(r) * 3.2f, 22.0f, std::sin(r) * 3.2f}, {0.42f, 4.2f, 0.42f},
+              darkSteel, 0.72f, 80, false, {std::sin(r) * -32.0f, 0, std::cos(r) * 32.0f});
     }
-    // Vano ascensore vetrato sul lato Piazzale (-X) + anelli strutturali orizzontali.
-    addBoxPart(scene, id, g.cube, "Vano Ascensore Vetrato",
-               glm::vec3(-2.22f, 14.4f, 0.0f), glm::vec3(0.32f, 15.2f, 1.9f),
-               glassCab, glm::vec3(1.0f), 140.0f, nullptr, glm::vec2(1.0f), false);
-    for (float ry : { 9.5f, 14.5f, 19.5f }) {
-        addBoxPart(scene, id, g.cube, "Anello Strutturale Fusto",
-                   glm::vec3(0.0f, ry, 0.0f), glm::vec3(4.9f, 0.35f, 4.9f),
-                   midSteel, glm::vec3(0.65f), 64.0f, nullptr, glm::vec2(1.0f), false);
-    }
-
-    // C. Collo svasato di transizione + 4 puntoni diagonali di supporto cabina.
-    addShapePart(scene, id, g.cylinder, "Collo Inferiore Cabina",
-                 glm::vec3(0.0f, 22.8f, 0.0f), glm::vec3(0.0f), glm::vec3(3.6f, 0.65f, 3.6f),
-                 midSteel, glm::vec3(0.65f), 64.0f, nullptr, glm::vec2(1.0f), false);
-    addShapePart(scene, id, g.cylinder, "Piattaforma Ballatoio",
-                 glm::vec3(0.0f, 23.75f, 0.0f), glm::vec3(0.0f), glm::vec3(5.6f, 0.42f, 5.6f),
-                 darkSteel, glm::vec3(0.75f), 80.0f, nullptr, glm::vec2(1.0f), false);
-
-    // 4 puntoni inclinati che sostengono il ballatoio dal fusto.
-    const float strutAngles[4] = { 0.0f, 90.0f, 180.0f, 270.0f };
-    for (int s = 0; s < 4; ++s) {
-        const float rad = glm::radians(strutAngles[s]);
-        const float sx = std::cos(rad) * 3.2f;
-        const float sz = std::sin(rad) * 3.2f;
-        const glm::vec3 rot(std::sin(rad) * -32.0f, 0.0f, std::cos(rad) * 32.0f);
-        addBoxPart(scene, id, g.cube, "Puntone Cabina",
-                   glm::vec3(sx, 22.0f, sz), glm::vec3(0.42f, 4.2f, 0.42f),
-                   darkSteel, glm::vec3(0.72f), 80.0f, nullptr, glm::vec2(1.0f), false, rot);
-    }
-
-    // Ringhiera perimetrale del ballatoio (anello corrimano + 12 montanti).
-    addShapePart(scene, id, g.torus, "Corrimano Ballatoio",
-                 glm::vec3(0.0f, 25.05f, 0.0f), glm::vec3(0.0f), glm::vec3(5.45f, 0.35f, 5.45f),
-                 glm::vec3(0.76f, 0.80f, 0.85f), glm::vec3(0.90f), 96.0f,
-                 nullptr, glm::vec2(1.0f), false);
+    b.shape(g.torus, "Corrimano Ballatoio", {0, 25.05f, 0}, {5.45f, 0.35f, 5.45f}, {0.76f, 0.80f, 0.85f}, 0.90f, 96, false);
     for (int p = 0; p < 12; ++p) {
-        const float ang = glm::radians(p * 30.0f);
-        addShapePart(scene, id, g.cylinder, "Montante Ringhiera",
-                     glm::vec3(std::cos(ang) * 5.42f, 24.55f, std::sin(ang) * 5.42f),
-                     glm::vec3(0.0f), glm::vec3(0.06f, 0.55f, 0.06f),
-                     darkSteel, glm::vec3(0.70f), 64.0f, nullptr, glm::vec2(1.0f), false);
+        const float a = glm::radians(p * 30.0f);
+        b.shape(g.cylinder, "Montante Ringhiera", {std::cos(a) * 5.42f, 24.55f, std::sin(a) * 5.42f}, {0.06f, 0.55f, 0.06f}, darkSteel, 0.70f, 64, false);
     }
 
-    // D. Cabina di Controllo panoramica vetrata (360°) con 8 montanti inclinati e console interna.
-    addShapePart(scene, id, g.cylinder, "Console Interna ATC",
-                 glm::vec3(0.0f, 24.85f, 0.0f), glm::vec3(0.0f), glm::vec3(3.1f, 0.65f, 3.1f),
-                 glm::vec3(0.22f, 0.25f, 0.30f), glm::vec3(0.45f), 32.0f,
-                 nullptr, glm::vec2(1.0f), false);
-    addShapePart(scene, id, g.cylinder, "Vetrata Panoramica ATC",
-                 glm::vec3(0.0f, 26.05f, 0.0f), glm::vec3(0.0f), glm::vec3(4.35f, 1.95f, 4.35f),
-                 glassCab, glm::vec3(1.0f), 140.0f, nullptr, glm::vec2(1.0f), false);
-
-    // 8 montanti metallici verticali lungo il perimetro della vetrata.
+    // D. Cabina panoramica 360° + 8 montanti + tetto doppio + radome + antenna con faro rosso.
+    b.shape(g.cylinder, "Console Interna ATC",    {0, 24.85f, 0}, {3.1f, 0.65f, 3.1f}, {0.22f, 0.25f, 0.30f}, 0.45f, 32, false);
+    b.shape(g.cylinder, "Vetrata Panoramica ATC", {0, 26.05f, 0}, {4.35f, 1.95f, 4.35f}, glassCab, 1.0f, 140, false);
     for (int m = 0; m < 8; ++m) {
-        const float ang = glm::radians(m * 45.0f + 22.5f);
-        addBoxPart(scene, id, g.cube, "Montante Cabina ATC",
-                   glm::vec3(std::cos(ang) * 4.42f, 26.05f, std::sin(ang) * 4.42f),
-                   glm::vec3(0.24f, 3.95f, 0.24f),
-                   darkSteel, glm::vec3(0.80f), 96.0f, nullptr, glm::vec2(1.0f), false);
+        const float a = glm::radians(m * 45.0f + 22.5f);
+        b.box("Montante Cabina ATC", {std::cos(a) * 4.42f, 26.05f, std::sin(a) * 4.42f}, {0.24f, 3.95f, 0.24f}, darkSteel, 0.80f, 96, false);
     }
-
-    // E. Tetto aggettante a doppio disco + fascia blu + radome bianco + antenna con faro rosso.
-    addShapePart(scene, id, g.cylinder, "Cornice Tetto ATC",
-                 glm::vec3(0.0f, 28.25f, 0.0f), glm::vec3(0.0f), glm::vec3(5.85f, 0.32f, 5.85f),
-                 accentBlue, glm::vec3(0.75f), 80.0f, nullptr, glm::vec2(1.0f), false);
-    addShapePart(scene, id, g.cylinder, "Tetto Superiore ATC",
-                 glm::vec3(0.0f, 28.75f, 0.0f), glm::vec3(0.0f), glm::vec3(5.25f, 0.28f, 5.25f),
-                 lightConcrete, glm::vec3(0.40f), 36.0f, nullptr, glm::vec2(1.0f), false);
-
-    // Cupola radome bianca lucida + palo antenna con faro rosso (ben distanziati dal radar centrale).
-    addShapePart(scene, id, g.sphere, "Cupola Radome",
-                 glm::vec3(-3.4f, 29.8f, -2.0f), glm::vec3(0.0f), glm::vec3(1.05f),
-                 glm::vec3(0.96f, 0.97f, 0.99f), glm::vec3(0.90f), 64.0f,
-                 nullptr, glm::vec2(1.0f), false);
-    addShapePart(scene, id, g.cylinder, "Palo Antenna ATC",
-                 glm::vec3(3.5f, 31.2f, 2.2f), glm::vec3(0.0f), glm::vec3(0.10f, 2.2f, 0.10f),
-                 glm::vec3(0.85f, 0.87f, 0.90f), glm::vec3(0.85f), 96.0f,
-                 nullptr, glm::vec2(1.0f), false);
-    addShapePart(scene, id, g.sphere, "Faro Segnalazione Rosso",
-                 glm::vec3(3.5f, 33.55f, 2.2f), glm::vec3(0.0f), glm::vec3(0.32f),
-                 beaconRed, glm::vec3(0.95f), 80.0f, nullptr, glm::vec2(1.0f), false);
+    b.shape(g.cylinder, "Cornice Tetto ATC",    {0, 28.25f, 0}, {5.85f, 0.32f, 5.85f}, accentBlue, 0.75f, 80, false);
+    b.shape(g.cylinder, "Tetto Superiore ATC",  {0, 28.75f, 0}, {5.25f, 0.28f, 5.25f}, concrete, 0.40f, 36, false);
+    b.shape(g.sphere,   "Cupola Radome",        {-3.4f, 29.8f, -2.0f}, glm::vec3(1.05f), {0.96f, 0.97f, 0.99f}, 0.90f, 64, false);
+    b.shape(g.cylinder, "Palo Antenna ATC",     { 3.5f, 31.2f,  2.2f}, {0.10f, 2.2f, 0.10f}, {0.85f, 0.87f, 0.90f}, 0.85f, 96, false);
+    b.shape(g.sphere,   "Faro Segnalazione Rosso", {3.5f, 33.55f, 2.2f}, glm::vec3(0.32f), beaconRed, 0.95f, 80, false);
 
     obj.setTRS(worldPos);
     scene.centerObjectPivot(id);
 
-    // F. Oggetto separato per l'antenna radar rotante centrata sul tetto (nessuna collisione a 360°).
+    // F. Oggetto separato per l'antenna radar rotante centrata sul tetto.
     const std::size_t radarId = scene.addObject("Radar Torre ATC");
     Object& radarObj = scene.object(radarId);
     radarObj.collidable = false;
-
-    addShapePart(scene, radarId, g.cylinder, "Base Rotante Radar",
-                 glm::vec3(0.0f, 1.15f, 0.0f), glm::vec3(0.0f), glm::vec3(0.32f, 1.15f, 0.32f),
-                 darkSteel, glm::vec3(0.80f), 80.0f, nullptr, glm::vec2(1.0f), false);
-    addBoxPart(scene, radarId, g.cube, "Barra Scanner Radar",
-               glm::vec3(0.0f, 2.55f, 0.0f), glm::vec3(4.1f, 0.60f, 0.30f),
-               glm::vec3(0.94f, 0.95f, 0.97f), glm::vec3(0.85f), 72.0f,
-               nullptr, glm::vec2(1.0f), false);
-    addBoxPart(scene, radarId, g.cube, "Banda Arancio Radar",
-               glm::vec3(0.0f, 2.55f, 0.17f), glm::vec3(3.9f, 0.20f, 0.06f),
-               glm::vec3(0.96f, 0.38f, 0.06f), glm::vec3(0.60f), 48.0f,
-               nullptr, glm::vec2(1.0f), false);
-    addBoxPart(scene, radarId, g.cube, "Contrappeso Radar",
-               glm::vec3(0.0f, 2.35f, -0.42f), glm::vec3(1.0f, 0.32f, 0.50f),
-               darkSteel, glm::vec3(0.75f), 64.0f, nullptr, glm::vec2(1.0f), false);
-
+    PartBuilder rb{scene, radarId, g};
+    rb.shape(g.cylinder, "Base Rotante Radar", {0, 1.15f, 0}, {0.32f, 1.15f, 0.32f}, darkSteel, 0.80f, 80, false);
+    rb.box("Barra Scanner Radar", {0, 2.55f,  0.0f},  {4.1f, 0.60f, 0.30f}, {0.94f, 0.95f, 0.97f}, 0.85f, 72, false);
+    rb.box("Banda Arancio Radar", {0, 2.55f,  0.17f}, {3.9f, 0.20f, 0.06f}, {0.96f, 0.38f, 0.06f}, 0.60f, 48, false);
+    rb.box("Contrappeso Radar",   {0, 2.35f, -0.42f}, {1.0f, 0.32f, 0.50f}, darkSteel, 0.75f, 64, false);
     radarObj.setTRS(worldPos + glm::vec3(0.0f, 29.0f, 0.0f));
 }
 
@@ -1290,407 +781,208 @@ void buildOuterLandscape(Scene& scene, TextureLibrary& textures,
                          std::shared_ptr<Texture2D> wallTex,
                          std::shared_ptr<Texture2D> hazardTex,
                          std::shared_ptr<Texture2D> apronTex,
-                         std::shared_ptr<Texture2D> pavingTex) {
-    // 1. Anello montuoso continuo a 360° (28 montagne OBJ sovrapposte ai piedi, zero spazi vuoti).
-    //    Caricato UNA sola volta in GPU e replicato con duplicateObject(); tutte le montagne sono
-    //    selezionabili in modalita' Editor e ben oltre i boschetti (alberi max X=+-156, Nord Z=-158, Sud Z=+94).
+                         std::shared_ptr<Texture2D> pavingTex,
+                         std::shared_ptr<Texture2D> corrugatedTex,
+                         std::shared_ptr<Texture2D> hangarFlrTex) {
+    // 1. Anello montuoso continuo a 360° (28 montagne OBJ caricate 1 volta in GPU e duplicate).
     {
-        struct MountainSpec { glm::vec3 pos; float rotY; float span; };
-        const MountainSpec mountains[] = {
-            // Lato Nord (9 montagne ravvicinate, passo ~62m, span 140-165m -> catena continua!)
-            { { -255.0f, -0.1f, -242.0f },  15.0f, 145.0f },
-            { { -195.0f, -0.1f, -252.0f },  72.0f, 152.0f },
-            { { -130.0f, -0.1f, -258.0f }, 128.0f, 158.0f },
-            { {  -65.0f, -0.1f, -262.0f }, 190.0f, 162.0f },
-            { {    0.0f, -0.1f, -265.0f }, 255.0f, 165.0f },
-            { {   65.0f, -0.1f, -262.0f }, 312.0f, 162.0f },
-            { {  130.0f, -0.1f, -258.0f },  44.0f, 158.0f },
-            { {  195.0f, -0.1f, -252.0f }, 108.0f, 152.0f },
-            { {  255.0f, -0.1f, -242.0f }, 175.0f, 145.0f },
-
-            // Lato Ovest (6 montagne continue da Nord-Ovest a Sud-Ovest, piedi <= X=-176)
-            { { -260.0f, -0.1f, -175.0f },  38.0f, 145.0f },
-            { { -256.0f, -0.1f, -108.0f }, 112.0f, 148.0f },
-            { { -258.0f, -0.1f,  -40.0f }, 188.0f, 150.0f },
-            { { -256.0f, -0.1f,   28.0f }, 262.0f, 148.0f },
-            { { -254.0f, -0.1f,   96.0f }, 325.0f, 142.0f },
-            { { -242.0f, -0.1f,  162.0f },  55.0f, 138.0f },
-
-            // Lato Est (6 montagne continue da Nord-Est a Sud-Est, piedi >= X=+176)
-            { {  260.0f, -0.1f, -175.0f }, 295.0f, 145.0f },
-            { {  256.0f, -0.1f, -108.0f }, 215.0f, 148.0f },
-            { {  258.0f, -0.1f,  -40.0f }, 140.0f, 150.0f },
-            { {  256.0f, -0.1f,   28.0f },  68.0f, 148.0f },
-            { {  254.0f, -0.1f,   96.0f }, 350.0f, 142.0f },
-            { {  242.0f, -0.1f,  162.0f }, 248.0f, 138.0f },
-
-            // Lato Sud (7 montagne continue dietro la strada di accesso, piedi >= Z=+120)
-            { { -185.0f, -0.1f,  190.0f },  85.0f, 138.0f },
-            { { -122.0f, -0.1f,  196.0f }, 150.0f, 142.0f },
-            { {  -60.0f, -0.1f,  200.0f }, 218.0f, 145.0f },
-            { {    0.0f, -0.1f,  202.0f }, 284.0f, 146.0f },
-            { {   60.0f, -0.1f,  200.0f },  24.0f, 145.0f },
-            { {  122.0f, -0.1f,  196.0f },  98.0f, 142.0f },
-            { {  185.0f, -0.1f,  190.0f }, 168.0f, 138.0f }
+        const std::vector<ObjPlacement> mountains = {
+            // Nord (9)
+            { {-255,-0.1f,-242},  15, 145, false, true }, { {-195,-0.1f,-252},  72, 152, false, true },
+            { {-130,-0.1f,-258}, 128, 158, false, true }, { { -65,-0.1f,-262}, 190, 162, false, true },
+            { {   0,-0.1f,-265}, 255, 165, false, true }, { {  65,-0.1f,-262}, 312, 162, false, true },
+            { { 130,-0.1f,-258},  44, 158, false, true }, { { 195,-0.1f,-252}, 108, 152, false, true },
+            { { 255,-0.1f,-242}, 175, 145, false, true },
+            // Ovest (6)
+            { {-260,-0.1f,-175},  38, 145, false, true }, { {-256,-0.1f,-108}, 112, 148, false, true },
+            { {-258,-0.1f, -40}, 188, 150, false, true }, { {-256,-0.1f,  28}, 262, 148, false, true },
+            { {-254,-0.1f,  96}, 325, 142, false, true }, { {-242,-0.1f, 162},  55, 138, false, true },
+            // Est (6)
+            { { 260,-0.1f,-175}, 295, 145, false, true }, { { 256,-0.1f,-108}, 215, 148, false, true },
+            { { 258,-0.1f, -40}, 140, 150, false, true }, { { 256,-0.1f,  28},  68, 148, false, true },
+            { { 254,-0.1f,  96}, 350, 142, false, true }, { { 242,-0.1f, 162}, 248, 138, false, true },
+            // Sud (7)
+            { {-185,-0.1f, 190},  85, 138, false, true }, { {-122,-0.1f, 196}, 150, 142, false, true },
+            { { -60,-0.1f, 200}, 218, 145, false, true }, { {   0,-0.1f, 202}, 284, 146, false, true },
+            { {  60,-0.1f, 200},  24, 145, false, true }, { { 122,-0.1f, 196},  98, 142, false, true },
+            { { 185,-0.1f, 190}, 168, 138, false, true }
         };
-
-        constexpr std::size_t kInvalid = static_cast<std::size_t>(-1);
         const std::string mountainPath = std::filesystem::exists("models/montagna/montagna.obj")
-            ? "models/montagna/montagna.obj"
-            : (std::filesystem::exists("models/montagne/montagna.obj") ? "models/montagne/montagna.obj" : "");
-
-        if (!mountainPath.empty()) {
-            const std::size_t baseMtnId = AirportBuilder::loadObjSlotOnGround(
-                scene, textures, mountainPath,
-                mountains[0].pos, glm::vec3(0.0f, mountains[0].rotY, 0.0f),
-                mountains[0].span, "Montagna Orizzonte 1 (OBJ)");
-
-            if (baseMtnId != kInvalid) {
-                Object& m0 = scene.object(baseMtnId);
-                m0.collidable = false;
-                m0.selectable = true;
-                m0.excludeFromAutoFit = true;
-
-                const std::size_t mtnCount = sizeof(mountains) / sizeof(mountains[0]);
-                for (std::size_t i = 1; i < mtnCount; ++i) {
-                    const std::size_t copyId = scene.duplicateObject(baseMtnId);
-                    Object& mc = scene.object(copyId);
-                    mc.name = "Montagna Orizzonte " + std::to_string(i + 1) + " (OBJ)";
-                    mc.collidable = false;
-                    mc.selectable = true;
-                    mc.excludeFromAutoFit = true;
-                    AirportBuilder::placeObjectOnGround(
-                        scene, copyId,
-                        mountains[i].pos, glm::vec3(0.0f, mountains[i].rotY, 0.0f),
-                        mountains[i].span * 0.5f);
-                }
-            }
-        }
+            ? "models/montagna/montagna.obj" : "models/montagne/montagna.obj";
+        spawnObjInstances(scene, textures, mountainPath, "Montagna Orizzonte", mountains);
     }
 
-    // 2. Boschetti e filari di alberi 3D OBJ sparsi attorno all'aeroporto:
-    //    3 specie distinte (0 = Quercia, 1 = Melo, 2 = Pino), ciascuna caricata UNA sola
-    //    volta in GPU e istanziata con Scene::duplicateObject() con scale e rotazioni variate.
+    // 2. Boschetti e filari di alberi 3D OBJ (3 specie, caricate 1 volta per specie + hitbox tronco).
     {
-        struct TreeSpec { float x; float z; float scale; int species; }; // 0=Oak, 1=Apple, 2=Pine
+        struct TreeSpec { float x, z, scale; int sp; }; // 0=Oak, 1=Apple, 2=Pine
         const TreeSpec trees[] = {
-            // Bosco Ovest (oltre l'Hangar, X in [-165, -102], evita deposito carburante Z in [-82,-56])
-            { -104.0f, -44.0f, 1.25f, 2 }, { -114.0f, -38.0f, 1.15f, 0 }, { -126.0f, -45.0f, 1.40f, 2 },
-            { -105.0f, -24.0f, 1.30f, 1 }, { -118.0f, -18.0f, 1.35f, 2 }, { -134.0f, -26.0f, 1.20f, 0 },
-            { -104.0f,  -4.0f, 1.20f, 0 }, { -116.0f,   4.0f, 1.25f, 1 }, { -130.0f,  -2.0f, 1.45f, 2 },
-            { -106.0f,  16.0f, 1.30f, 2 }, { -120.0f,  22.0f, 1.15f, 0 }, { -138.0f,  18.0f, 1.35f, 1 },
-            { -104.0f,  36.0f, 1.20f, 1 }, { -118.0f,  40.0f, 1.40f, 2 }, { -146.0f, -10.0f, 1.50f, 2 },
-            { -152.0f,  32.0f, 1.35f, 0 }, { -156.0f, -36.0f, 1.45f, 1 },
-
-            // Bosco Est (oltre Torre ATC ed Eliporto, X in [+102, +168])
-            {  106.0f, -66.0f, 1.40f, 2 }, {  118.0f, -58.0f, 1.25f, 0 }, {  132.0f, -68.0f, 1.45f, 2 },
-            {  105.0f, -44.0f, 1.25f, 1 }, {  116.0f, -34.0f, 1.35f, 2 }, {  134.0f, -40.0f, 1.20f, 0 },
-            {  106.0f, -18.0f, 1.30f, 0 }, {  120.0f, -12.0f, 1.25f, 1 }, {  136.0f, -16.0f, 1.45f, 2 },
-            {  107.0f,   4.0f, 1.35f, 2 }, {  118.0f,  12.0f, 1.20f, 0 }, {  134.0f,   8.0f, 1.30f, 1 },
-            {  106.0f,  26.0f, 1.25f, 1 }, {  122.0f,  32.0f, 1.40f, 2 }, {  140.0f,  28.0f, 1.30f, 0 },
-            {  108.0f,  42.0f, 1.30f, 0 }, {  152.0f, -26.0f, 1.50f, 2 }, {  156.0f,  14.0f, 1.40f, 2 },
-
-            // Fascia boschiva Nord oltre la pista di decollo (Z in [-172, -152])
-            { -168.0f, -154.0f, 1.50f, 2 }, { -146.0f, -160.0f, 1.35f, 0 }, { -124.0f, -152.0f, 1.40f, 1 },
-            { -102.0f, -162.0f, 1.55f, 2 }, {  -80.0f, -154.0f, 1.30f, 0 }, {  -56.0f, -160.0f, 1.45f, 2 },
-            {  -32.0f, -152.0f, 1.35f, 1 }, {   -8.0f, -162.0f, 1.50f, 2 }, {   18.0f, -154.0f, 1.30f, 0 },
-            {   42.0f, -160.0f, 1.45f, 2 }, {   66.0f, -152.0f, 1.35f, 1 }, {   90.0f, -162.0f, 1.50f, 2 },
-            {  114.0f, -154.0f, 1.35f, 0 }, {  138.0f, -160.0f, 1.45f, 1 }, {  164.0f, -156.0f, 1.55f, 2 },
-            {  -90.0f, -172.0f, 1.60f, 2 }, {  -20.0f, -172.0f, 1.50f, 0 }, {   54.0f, -172.0f, 1.60f, 2 },
-            {  126.0f, -171.0f, 1.50f, 2 },
-
-            // Viale alberato e boschetti Sud attorno alla strada di accesso (lascia libero il piazzale ingresso X in [-32,+32])
-            {  -82.0f,  50.5f, 1.15f, 0 }, {  -56.0f,  50.5f, 1.15f, 1 }, {  -34.5f,  50.5f, 1.15f, 0 },
-            {   34.5f,  50.5f, 1.15f, 0 }, {   56.0f,  50.5f, 1.15f, 1 }, {   82.0f,  50.5f, 1.20f, 0 },
-            {  -96.0f,  76.0f, 1.35f, 2 }, {  -64.0f,  75.0f, 1.25f, 1 }, {  -34.0f,  78.0f, 1.35f, 2 },
-            {   -4.0f,  76.0f, 1.25f, 0 }, {   28.0f,  78.0f, 1.35f, 2 }, {   62.0f,  75.0f, 1.25f, 1 },
-            {   96.0f,  76.0f, 1.40f, 2 }, {  -48.0f,  94.0f, 1.45f, 2 }, {   48.0f,  94.0f, 1.45f, 2 }
+            // Ovest
+            {-104,-44,1.25f,2}, {-114,-38,1.15f,0}, {-134,-36,1.40f,2}, {-105,-24,1.30f,1},
+            {-118,-18,1.35f,2}, {-134,-26,1.20f,0}, {-104, -4,1.20f,0}, {-116,  4,1.25f,1},
+            {-130, -2,1.45f,2}, {-106, 16,1.30f,2}, {-120, 22,1.15f,0}, {-138, 18,1.35f,1},
+            {-104, 36,1.20f,1}, {-118, 40,1.40f,2}, {-146,-10,1.50f,2}, {-152, 32,1.35f,0}, {-156,-36,1.45f,1},
+            // Est
+            { 106,-66,1.40f,2}, { 118,-58,1.25f,0}, { 132,-68,1.45f,2}, { 105,-44,1.25f,1},
+            { 116,-34,1.35f,2}, { 134,-40,1.20f,0}, { 106,-18,1.30f,0}, { 120,-12,1.25f,1},
+            { 136,-16,1.45f,2}, { 107,  4,1.35f,2}, { 118, 12,1.20f,0}, { 134,  8,1.30f,1},
+            { 106, 26,1.25f,1}, { 122, 32,1.40f,2}, { 140, 28,1.30f,0}, { 108, 42,1.30f,0},
+            { 152,-26,1.50f,2}, { 156, 14,1.40f,2},
+            // Nord oltre pista
+            {-168,-154,1.50f,2}, {-146,-160,1.35f,0}, {-124,-152,1.40f,1}, {-102,-162,1.55f,2},
+            { -80,-154,1.30f,0}, { -56,-160,1.45f,2}, { -32,-152,1.35f,1}, {  -8,-162,1.50f,2},
+            {  18,-154,1.30f,0}, {  42,-160,1.45f,2}, {  66,-152,1.35f,1}, {  90,-162,1.50f,2},
+            { 114,-154,1.35f,0}, { 138,-160,1.45f,1}, { 164,-156,1.55f,2}, { -90,-172,1.60f,2},
+            { -20,-172,1.50f,0}, {  54,-172,1.60f,2}, { 126,-171,1.50f,2},
+            // Sud attorno al viale d'accesso
+            { -82, 50.5f,1.15f,0}, { -56, 50.5f,1.15f,1}, { -34.5f,50.5f,1.15f,0}, {  34.5f,50.5f,1.15f,0},
+            {  56, 50.5f,1.15f,1}, {  82, 50.5f,1.20f,0}, { -96, 76,1.35f,2}, { -64, 75,1.25f,1},
+            { -34, 78,1.35f,2},    {  -4, 76,1.25f,0},    {  28, 78,1.35f,2}, {  62, 75,1.25f,1},
+            {  96, 76,1.40f,2},    { -48, 94,1.45f,2},    {  48, 94,1.45f,2}
         };
+        const char* speciesPaths[3]  = { "models/alberi/AlberoOAK.obj", "models/alberi/RedDeliciousApple.obj", "models/alberi/pine.obj" };
+        const char* speciesLabels[3] = { "Quercia Paesaggio", "Albero Melo Paesaggio", "Pino Paesaggio" };
+        const float speciesHeight[3] = { 10.5f, 10.2f, 12.8f };
 
-        constexpr std::size_t kInvalid = static_cast<std::size_t>(-1);
-        const char* speciesPaths[3] = {
-            "models/alberi/AlberoOAK.obj",
-            "models/alberi/RedDeliciousApple.obj",
-            "models/alberi/pine.obj"
-        };
-        const char* speciesLabels[3] = {
-            "Quercia Paesaggio",
-            "Albero Melo Paesaggio",
-            "Pino Paesaggio"
-        };
-        const float speciesBaseHeight[3] = { 10.5f, 10.2f, 12.8f };
-
-        std::size_t baseIds[3] = { kInvalid, kInvalid, kInvalid };
-        bool attempted[3] = { false, false, false };
-
-        int treeIdx = 0;
+        std::vector<ObjPlacement> bySpecies[3];
+        int idx = 0;
         for (const TreeSpec& t : trees) {
-            ++treeIdx;
-            const int sp = std::clamp(t.species, 0, 2);
-            const float yawDeg = static_cast<float>((treeIdx * 73) % 360);
-            const float treeHeight = speciesBaseHeight[sp] * t.scale;
-
-            if (!attempted[sp]) {
-                attempted[sp] = true;
-                baseIds[sp] = AirportBuilder::loadObjSlotOnGround(
-                    scene, textures, speciesPaths[sp],
-                    glm::vec3(t.x, 0.0f, t.z), glm::vec3(0.0f, yawDeg, 0.0f),
-                    treeHeight, std::string(speciesLabels[sp]) + " (OBJ)");
-                if (baseIds[sp] != kInvalid) {
-                    Object& treeObj = scene.object(baseIds[sp]);
-                    treeObj.collidable = false;
-                    treeObj.selectable = true;
-                    treeObj.excludeFromAutoFit = true;
-                    for (Instance& part : treeObj.instances) {
-                        part.material.specularColor = glm::vec3(0.08f);
-                        part.material.shininess = 10.0f;
-                    }
+            ++idx;
+            const int sp = std::clamp(t.sp, 0, 2);
+            bySpecies[sp].push_back({ { t.x, 0.0f, t.z }, static_cast<float>((idx * 73) % 360),
+                                      speciesHeight[sp] * t.scale, false, true, "" });
+            const float halfW = 0.675f * t.scale;
+            collisions.addStaticBox({ t.x - halfW, 0.0f, t.z - halfW },
+                                    { t.x + halfW, 4.5f, t.z + halfW },
+                                    std::string(speciesLabels[sp]) + " (Tronco)");
+        }
+        for (int sp = 0; sp < 3; ++sp) {
+            const auto ids = spawnObjInstances(scene, textures, speciesPaths[sp], speciesLabels[sp], bySpecies[sp]);
+            for (std::size_t id : ids) {
+                for (Instance& part : scene.object(id).instances) {
+                    part.material.specularColor = glm::vec3(0.08f);
+                    part.material.shininess = 10.0f;
                 }
-            } else if (baseIds[sp] != kInvalid) {
-                const std::size_t copyId = scene.duplicateObject(baseIds[sp]);
-                Object& copyObj = scene.object(copyId);
-                copyObj.name = std::string(speciesLabels[sp]) + " " + std::to_string(treeIdx) + " (OBJ)";
-                copyObj.collidable = false;
-                copyObj.selectable = true;
-                copyObj.excludeFromAutoFit = true;
-                AirportBuilder::placeObjectOnGround(
-                    scene, copyId,
-                    glm::vec3(t.x, 0.0f, t.z), glm::vec3(0.0f, yawDeg, 0.0f),
-                    treeHeight * 0.5f);
             }
-
-            // Hitbox compatta sul tronco di ogni albero (permette di avvicinarsi alla chioma ma non attraversare il tronco).
-            const float trunkW = 1.35f * t.scale;
-            collisions.addStaticBox(
-                glm::vec3(t.x - trunkW * 0.5f, 0.0f, t.z - trunkW * 0.5f),
-                glm::vec3(t.x + trunkW * 0.5f, 4.5f, t.z + trunkW * 0.5f),
-                std::string(speciesLabels[sp]) + " (Tronco)");
         }
     }
 
-    // 3. Strada di accesso abbellita, Piazzale Pedonale d'Ingresso, Corsia Drop-Off,
-    //    Strisce Pedonali, Lampioni, Aiuole, Totem e Veicoli Navetta/Taxi (Sud, Z in [42, 71]).
+    // 3. Strada di accesso abbellita, Piazzale Pedonale, Drop-Off, Lampioni, Aiuole e Totem (Sud).
     {
         const std::size_t id = scene.addObject("Viale e Piazzale Ingresso Aeroporto");
         Object& obj = scene.object(id);
-        obj.collidable = true;
-        obj.colliderPerPart = true;
-        obj.excludeFromAutoFit = true;
+        obj.collidable = true; obj.colliderPerPart = true; obj.excludeFromAutoFit = true;
+        PartBuilder b{scene, id, g};
 
-        const glm::vec3 white(1.0f);
-        const glm::vec3 lineWhite(0.95f, 0.96f, 0.97f);
-        const glm::vec3 curbGrey(0.76f, 0.78f, 0.80f);
-        const glm::vec3 poleSteel(0.24f, 0.28f, 0.34f);
-        const glm::vec3 yellowDrop(0.94f, 0.74f, 0.12f);
+        const glm::vec3 lineWhite(0.95f, 0.96f, 0.97f), curbGrey(0.76f, 0.78f, 0.80f), poleSteel(0.24f, 0.28f, 0.34f);
 
-        // A. Piazzale pedonale pavimentato in granito davanti all'Ingresso Sud (X in [-30, +30], Z in [42.0, 50.5]).
-        addBoxPart(scene, id, g.cube, "Piazzale Pedonale Ingresso",
-                   glm::vec3(0.0f, 0.035f, 46.25f), glm::vec3(60.0f, 0.07f, 8.5f),
-                   pavingTex ? white : curbGrey, glm::vec3(0.18f), 18.0f,
-                   pavingTex, glm::vec2(18.0f, 2.8f), false);
-        addBoxPart(scene, id, g.cube, "Cordolo Piazzale Ingresso",
-                   glm::vec3(0.0f, 0.06f, 50.55f), glm::vec3(60.2f, 0.12f, 0.24f),
-                   curbGrey, glm::vec3(0.16f), 16.0f, nullptr, glm::vec2(1.0f), false);
-
-        // B. Corsia Drop-Off / Kiss & Fly collegata alla strada principale (Z in [50.5, 55.6]).
-        addBoxPart(scene, id, g.cube, "Corsia Drop-Off Aeroporto",
-                   glm::vec3(0.0f, 0.016f, 53.05f), glm::vec3(58.0f, 0.03f, 5.2f),
-                   apronTex ? glm::vec3(0.86f, 0.88f, 0.90f) : glm::vec3(0.20f, 0.21f, 0.23f),
-                   glm::vec3(0.10f), 14.0f, apronTex, glm::vec2(12.0f, 1.2f), false);
-        // Linea gialla di sosta breve Drop-Off lungo il marciapiede del terminal.
-        addBoxPart(scene, id, g.cube, "Linea Gialla Drop-Off",
-                   glm::vec3(0.0f, 0.042f, 50.95f), glm::vec3(54.0f, 0.016f, 0.20f),
-                   yellowDrop, glm::vec3(0.12f), 16.0f, nullptr, glm::vec2(1.0f), false);
-
-        // C. Carreggiata principale in asfalto texturizzato (Z = 61.5, larghezza 12m, lunghezza 320m).
-        addBoxPart(scene, id, g.cube, "Carreggiata Asfalto",
-                   glm::vec3(0.0f, 0.015f, 61.5f), glm::vec3(320.0f, 0.03f, 12.0f),
-                   apronTex ? glm::vec3(0.76f, 0.78f, 0.80f) : glm::vec3(0.18f, 0.19f, 0.21f),
-                   glm::vec3(0.10f), 14.0f, apronTex, glm::vec2(52.0f, 2.0f), false);
-        // Linee bianche laterali continue.
-        addBoxPart(scene, id, g.cube, "Linea Bordo Nord Strada",
-                   glm::vec3(0.0f, 0.042f, 55.9f), glm::vec3(316.0f, 0.016f, 0.22f),
-                   lineWhite, glm::vec3(0.12f), 16.0f, nullptr, glm::vec2(1.0f), false);
-        addBoxPart(scene, id, g.cube, "Linea Bordo Sud Strada",
-                   glm::vec3(0.0f, 0.042f, 67.1f), glm::vec3(316.0f, 0.016f, 0.22f),
-                   lineWhite, glm::vec3(0.12f), 16.0f, nullptr, glm::vec2(1.0f), false);
-        // Linea centrale tratteggiata (interrotta sull'attraversamento pedonale X in [-4, +4]).
-        for (int x = -148; x <= 148; x += 10) {
-            if (x >= -6 && x <= 6) continue;
-            addBoxPart(scene, id, g.cube, "Linea Stradale",
-                       glm::vec3(static_cast<float>(x), 0.042f, 61.5f), glm::vec3(5.0f, 0.016f, 0.26f),
-                       lineWhite, glm::vec3(0.12f), 16.0f, nullptr, glm::vec2(1.0f), false);
-        }
-
-        // D. Attraversamento pedonale (Strisce Pedonali) dall'ingresso Terminal fino al marciapiede Sud!
+        // Piazzale pedonale in granito + corsia Drop-Off + carreggiata principale + segnaletica + marciapiedi.
+        b.texBox("Piazzale Pedonale Ingresso", {0, 0.035f, 46.25f}, {60, 0.07f, 8.5f}, pavingTex, {18, 2.8f}, curbGrey, 0.18f, 18, false);
+        b.box("Cordolo Piazzale Ingresso",     {0, 0.06f,  50.55f}, {60.2f, 0.12f, 0.24f}, curbGrey, 0.16f, 16, false);
+        b.tintedTexBox("Corsia Drop-Off Aeroporto", {0, 0.016f, 53.05f}, {58, 0.03f, 5.2f}, apronTex, {12, 1.2f}, {0.86f, 0.88f, 0.90f}, {0.20f, 0.21f, 0.23f}, 0.10f, 14, false);
+        b.box("Linea Gialla Drop-Off",         {0, 0.042f, 50.95f}, {54, 0.016f, 0.20f}, {0.94f, 0.74f, 0.12f}, 0.12f, 16, false);
+        b.tintedTexBox("Carreggiata Asfalto",  {0, 0.015f, 61.5f}, {320, 0.03f, 12}, apronTex, {52, 2}, {0.76f, 0.78f, 0.80f}, {0.18f, 0.19f, 0.21f}, 0.10f, 14, false);
+        b.box("Linea Bordo Nord Strada",       {0, 0.042f, 55.9f}, {316, 0.016f, 0.22f}, lineWhite, 0.12f, 16, false);
+        b.box("Linea Bordo Sud Strada",        {0, 0.042f, 67.1f}, {316, 0.016f, 0.22f}, lineWhite, 0.12f, 16, false);
+        for (int x = -148; x <= 148; x += 10) if (x < -6 || x > 6)
+            b.box("Linea Stradale", {static_cast<float>(x), 0.042f, 61.5f}, {5.0f, 0.016f, 0.26f}, lineWhite, 0.12f, 16, false);
         for (int s = -3; s <= 3; ++s) {
             const float sx = static_cast<float>(s) * 0.92f;
-            addBoxPart(scene, id, g.cube, "Striscia Pedonale Drop-Off",
-                       glm::vec3(sx, 0.043f, 53.1f), glm::vec3(0.46f, 0.016f, 3.6f),
-                       lineWhite, glm::vec3(0.15f), 18.0f, nullptr, glm::vec2(1.0f), false);
-            addBoxPart(scene, id, g.cube, "Striscia Pedonale Strada",
-                       glm::vec3(sx, 0.043f, 61.5f), glm::vec3(0.46f, 0.016f, 9.6f),
-                       lineWhite, glm::vec3(0.15f), 18.0f, nullptr, glm::vec2(1.0f), false);
+            b.box("Striscia Pedonale Drop-Off", {sx, 0.043f, 53.1f}, {0.46f, 0.016f, 3.6f}, lineWhite, 0.15f, 18, false);
+            b.box("Striscia Pedonale Strada",   {sx, 0.043f, 61.5f}, {0.46f, 0.016f, 9.6f}, lineWhite, 0.15f, 18, false);
         }
+        b.texBox("Marciapiede Sud Strada",        {  0.0f, 0.045f, 68.7f}, {320, 0.09f, 2.4f}, pavingTex, {80, 1}, curbGrey, 0.16f, 16, false);
+        b.texBox("Marciapiede Nord Ovest Strada", {-94.5f, 0.045f, 54.3f}, {131, 0.09f, 2.4f}, pavingTex, {34, 1}, curbGrey, 0.16f, 16, false);
+        b.texBox("Marciapiede Nord Est Strada",   { 94.5f, 0.045f, 54.3f}, {131, 0.09f, 2.4f}, pavingTex, {34, 1}, curbGrey, 0.16f, 16, false);
 
-        // E. Marciapiedi rialzati in granito lungo entrambi i lati del viale di accesso.
-        addBoxPart(scene, id, g.cube, "Marciapiede Sud Strada",
-                   glm::vec3(0.0f, 0.045f, 68.7f), glm::vec3(320.0f, 0.09f, 2.4f),
-                   pavingTex ? white : curbGrey, glm::vec3(0.16f), 16.0f,
-                   pavingTex, glm::vec2(80.0f, 1.0f), false);
-        addBoxPart(scene, id, g.cube, "Marciapiede Nord Ovest Strada",
-                   glm::vec3(-94.5f, 0.045f, 54.3f), glm::vec3(131.0f, 0.09f, 2.4f),
-                   pavingTex ? white : curbGrey, glm::vec3(0.16f), 16.0f,
-                   pavingTex, glm::vec2(34.0f, 1.0f), false);
-        addBoxPart(scene, id, g.cube, "Marciapiede Nord Est Strada",
-                   glm::vec3( 94.5f, 0.045f, 54.3f), glm::vec3(131.0f, 0.09f, 2.4f),
-                   pavingTex ? white : curbGrey, glm::vec3(0.16f), 16.0f,
-                   pavingTex, glm::vec2(34.0f, 1.0f), false);
-
-        // F. Lampioni stradali moderni lungo il viale (pali collidibili a terra, bracci LED luminosi).
-        auto addStreetLamp = [&](float lx, float lz, float armDirZ) {
-            addShapePart(scene, id, g.cylinder, "Palo Lampione Viale",
-                         glm::vec3(lx, 3.4f, lz), glm::vec3(0.0f), glm::vec3(0.11f, 3.4f, 0.11f),
-                         poleSteel, glm::vec3(0.70f), 64.0f, nullptr, glm::vec2(1.0f), true);
-            addBoxPart(scene, id, g.cube, "Braccio Lampione Viale",
-                       glm::vec3(lx, 6.75f, lz + armDirZ * 1.1f), glm::vec3(0.14f, 0.12f, 2.2f),
-                       poleSteel, glm::vec3(0.65f), 64.0f, nullptr, glm::vec2(1.0f), false);
-            Instance& led = addBoxPart(scene, id, g.cube, "Testa LED Lampione",
-                                       glm::vec3(lx, 6.66f, lz + armDirZ * 2.0f), glm::vec3(0.45f, 0.08f, 0.75f),
-                                       glm::vec3(1.0f, 0.96f, 0.84f), glm::vec3(0.0f), 1.0f,
-                                       nullptr, glm::vec2(1.0f), false);
-            led.material.lighting = false;
+        // Lampioni stradali moderni, dissuasori, aiuole architettoniche e totem stradale.
+        auto addStreetLamp = [&](float lx, float lz, float dirZ) {
+            b.shape(g.cylinder, "Palo Lampione Viale", {lx, 3.4f, lz}, {0.11f, 3.4f, 0.11f}, poleSteel, 0.70f, 64, true);
+            b.box("Braccio Lampione Viale", {lx, 6.75f, lz + dirZ * 1.1f}, {0.14f, 0.12f, 2.2f}, poleSteel, 0.65f, 64, false);
+            b.lamp("Testa LED Lampione",    {lx, 6.66f, lz + dirZ * 2.0f}, {0.45f, 0.08f, 0.75f}, {1.0f, 0.96f, 0.84f});
         };
-        for (float lx : { -112.0f, -84.0f, -56.0f, -31.0f, 31.0f, 56.0f, 84.0f, 112.0f }) {
-            addStreetLamp(lx, 54.2f, +1.0f); // Lato Nord della strada
-        }
-        for (float lx : { -112.0f, -84.0f, -56.0f, -28.0f, -10.0f, 10.0f, 28.0f, 56.0f, 84.0f, 112.0f }) {
-            addStreetLamp(lx, 68.8f, -1.0f); // Lato Sud della strada
-        }
-
-        // G. Dissuasori pedonali in acciaio lungo il bordo del piazzale (varco centrale libero 10m).
-        for (float bx : { -16.0f, -13.0f, -10.0f, -7.0f, -5.0f, 5.0f, 7.0f, 10.0f, 13.0f, 16.0f }) {
-            addShapePart(scene, id, g.cylinder, "Dissuasore Ingresso",
-                         glm::vec3(bx, 0.45f, 50.15f), glm::vec3(0.0f), glm::vec3(0.11f, 0.45f, 0.11f),
-                         glm::vec3(0.72f, 0.76f, 0.80f), glm::vec3(0.90f), 110.0f,
-                         nullptr, glm::vec2(1.0f), true);
-        }
-
-        // H. Due grandi aiuole architettoniche in pietra ai lati della pensilina d'ingresso.
+        for (float lx : { -112.0f, -84.0f, -56.0f, -31.0f, 31.0f, 56.0f, 84.0f, 112.0f }) addStreetLamp(lx, 54.2f, +1.0f);
+        for (float lx : { -112.0f, -84.0f, -56.0f, -28.0f, -10.0f, 10.0f, 28.0f, 56.0f, 84.0f, 112.0f }) addStreetLamp(lx, 68.8f, -1.0f);
+        for (float bx : { -16.0f, -13.0f, -10.0f, -7.0f, -5.0f, 5.0f, 7.0f, 10.0f, 13.0f, 16.0f })
+            b.shape(g.cylinder, "Dissuasore Ingresso", {bx, 0.45f, 50.15f}, {0.11f, 0.45f, 0.11f}, {0.72f, 0.76f, 0.80f}, 0.90f, 110, true);
         for (float px : { -13.0f, 13.0f }) {
-            addBoxPart(scene, id, g.cube, "Vasca Aiuola Ingresso",
-                       glm::vec3(px, 0.30f, 45.2f), glm::vec3(5.2f, 0.60f, 2.2f),
-                       curbGrey, glm::vec3(0.22f), 20.0f, pavingTex, glm::vec2(3.0f, 0.6f), true);
-            addBoxPart(scene, id, g.cube, "Terra Aiuola Ingresso",
-                       glm::vec3(px, 0.56f, 45.2f), glm::vec3(4.8f, 0.12f, 1.8f),
-                       glm::vec3(0.24f, 0.18f, 0.12f), glm::vec3(0.05f), 8.0f,
-                       nullptr, glm::vec2(1.0f), false);
-            for (float ox : { -1.55f, 0.0f, 1.55f }) {
-                addShapePart(scene, id, g.sphere, "Cespuglio Aiuola Ingresso",
-                             glm::vec3(px + ox, 0.96f, 45.2f), glm::vec3(0.0f), glm::vec3(0.68f, 0.52f, 0.62f),
-                             glm::vec3(0.16f, 0.42f, 0.18f), glm::vec3(0.12f), 12.0f,
-                             nullptr, glm::vec2(1.0f), false);
-            }
+            b.tintedTexBox("Vasca Aiuola Ingresso", {px, 0.30f, 45.2f}, {5.2f, 0.60f, 2.2f}, pavingTex, {3, 0.6f}, curbGrey, curbGrey, 0.22f, 20, true);
+            b.box("Terra Aiuola Ingresso",          {px, 0.56f, 45.2f}, {4.8f, 0.12f, 1.8f}, {0.24f, 0.18f, 0.12f}, 0.05f, 8, false);
+            for (float ox : { -1.55f, 0.0f, 1.55f })
+                b.shape(g.sphere, "Cespuglio Aiuola Ingresso", {px + ox, 0.96f, 45.2f}, {0.68f, 0.52f, 0.62f}, {0.16f, 0.42f, 0.18f}, 0.12f, 12, false);
         }
-
-        // I. Totem stradale luminoso Aeroporto all'imbocco del Drop-Off (X = +22.5, Z = 49.4).
-        addBoxPart(scene, id, g.cube, "Totem Stradale Aeroporto",
-                   glm::vec3(22.5f, 2.65f, 49.4f), glm::vec3(1.55f, 5.3f, 0.48f),
-                   glm::vec3(0.08f, 0.28f, 0.58f), glm::vec3(0.65f), 72.0f,
-                   nullptr, glm::vec2(1.0f), true);
-        {
-            Instance& tStrip = addBoxPart(scene, id, g.cube, "Fascia Luminosa Totem",
-                                          glm::vec3(22.5f, 4.55f, 49.66f), glm::vec3(1.30f, 0.55f, 0.04f),
-                                          glm::vec3(0.98f, 0.86f, 0.34f), glm::vec3(0.0f), 1.0f,
-                                          nullptr, glm::vec2(1.0f), false);
-            tStrip.material.lighting = false;
-        }
+        b.box("Totem Stradale Aeroporto", {22.5f, 2.65f, 49.4f},  {1.55f, 5.3f, 0.48f}, {0.08f, 0.28f, 0.58f}, 0.65f, 72, true);
+        b.lamp("Fascia Luminosa Totem",   {22.5f, 4.55f, 49.66f}, {1.30f, 0.55f, 0.04f}, {0.98f, 0.86f, 0.34f});
     }
 
-    // 3b. Navetta Aeroporto e Taxi parcheggiati nella corsia Drop-Off davanti all'ingresso.
+    // 3b. Navetta Aeroporto e Taxi parcheggiati nella corsia Drop-Off.
     {
-        // Navetta Aeroporto (Bus bianco e blu a X = -12.5, Z = 53.0)
         const std::size_t busId = scene.addObject("Navetta Aeroporto");
         Object& bus = scene.object(busId);
-        bus.collidable = true;
-        bus.colliderPerPart = false;
-        bus.excludeFromAutoFit = true;
-
-        addBoxPart(scene, busId, g.cube, "Carrozzeria Navetta",
-                   glm::vec3(0.0f, 1.55f, 0.0f), glm::vec3(8.6f, 2.35f, 2.45f),
-                   glm::vec3(0.95f, 0.96f, 0.98f), glm::vec3(0.75f), 72.0f);
-        addBoxPart(scene, busId, g.cube, "Fascia Blu Navetta",
-                   glm::vec3(0.0f, 0.85f, 0.0f), glm::vec3(8.64f, 0.55f, 2.49f),
-                   glm::vec3(0.08f, 0.34f, 0.72f), glm::vec3(0.65f), 64.0f);
-        addBoxPart(scene, busId, g.cube, "Finestrini Navetta",
-                   glm::vec3(0.2f, 1.92f, 0.0f), glm::vec3(8.1f, 0.92f, 2.50f),
-                   glm::vec3(0.12f, 0.24f, 0.36f), glm::vec3(0.95f), 128.0f);
-        for (float wx : { -2.65f, 2.65f }) {
-            for (float wz : { -1.20f, 1.20f }) {
-                addShapePart(scene, busId, g.cylinder, "Ruota Navetta",
-                             glm::vec3(wx, 0.45f, wz), glm::vec3(90.0f, 0.0f, 0.0f),
-                             glm::vec3(0.45f, 0.16f, 0.45f),
-                             glm::vec3(0.10f, 0.10f, 0.12f), glm::vec3(0.15f), 14.0f);
-            }
-        }
-        bus.setTRS(glm::vec3(-12.5f, 0.0f, 53.0f));
+        bus.collidable = true; bus.colliderPerPart = false; bus.excludeFromAutoFit = true;
+        PartBuilder bb{scene, busId, g};
+        bb.box("Carrozzeria Navetta", {0, 1.55f, 0},    {8.6f, 2.35f, 2.45f}, {0.95f, 0.96f, 0.98f}, 0.75f, 72);
+        bb.box("Fascia Blu Navetta",  {0, 0.85f, 0},    {8.64f, 0.55f, 2.49f},{0.08f, 0.34f, 0.72f}, 0.65f, 64);
+        bb.box("Finestrini Navetta",  {0.2f, 1.92f, 0}, {8.1f, 0.92f, 2.50f}, {0.12f, 0.24f, 0.36f}, 0.95f, 128);
+        for (float wx : { -2.65f, 2.65f })
+            for (float wz : { -1.20f, 1.20f })
+                bb.shape(g.cylinder, "Ruota Navetta", {wx, 0.45f, wz}, {0.45f, 0.16f, 0.45f}, {0.10f, 0.10f, 0.12f}, 0.15f, 14, true, {90, 0, 0});
+        bus.setTRS({-12.5f, 0, 53.0f});
         scene.centerObjectPivot(busId);
 
-        // Taxi Aeroporto (berlina bianca con insegna gialla a X = +11.5, Z = 53.0)
         const std::size_t taxiId = scene.addObject("Taxi Aeroporto");
         Object& taxi = scene.object(taxiId);
-        taxi.collidable = true;
-        taxi.colliderPerPart = false;
-        taxi.excludeFromAutoFit = true;
-
-        addBoxPart(scene, taxiId, g.cube, "Scocca Taxi",
-                   glm::vec3(0.0f, 0.68f, 0.0f), glm::vec3(4.5f, 0.72f, 1.88f),
-                   glm::vec3(0.96f, 0.96f, 0.94f), glm::vec3(0.80f), 84.0f);
-        addBoxPart(scene, taxiId, g.cube, "Abitacolo Taxi",
-                   glm::vec3(-0.20f, 1.24f, 0.0f), glm::vec3(2.35f, 0.56f, 1.66f),
-                   glm::vec3(0.14f, 0.26f, 0.38f), glm::vec3(0.95f), 128.0f);
-        addBoxPart(scene, taxiId, g.cube, "Insegna Tetto Taxi",
-                   glm::vec3(-0.15f, 1.62f, 0.0f), glm::vec3(0.32f, 0.20f, 0.68f),
-                   glm::vec3(0.98f, 0.80f, 0.10f), glm::vec3(0.50f), 48.0f);
-        for (float wx : { -1.35f, 1.35f }) {
-            for (float wz : { -0.92f, 0.92f }) {
-                addShapePart(scene, taxiId, g.cylinder, "Ruota Taxi",
-                             glm::vec3(wx, 0.32f, wz), glm::vec3(90.0f, 0.0f, 0.0f),
-                             glm::vec3(0.32f, 0.12f, 0.32f),
-                             glm::vec3(0.10f, 0.10f, 0.12f), glm::vec3(0.15f), 14.0f);
-            }
-        }
-        taxi.setTRS(glm::vec3(11.5f, 0.0f, 53.0f));
+        taxi.collidable = true; taxi.colliderPerPart = false; taxi.excludeFromAutoFit = true;
+        PartBuilder tb{scene, taxiId, g};
+        tb.box("Scocca Taxi",        { 0.0f,  0.68f, 0}, {4.5f, 0.72f, 1.88f}, {0.96f, 0.96f, 0.94f}, 0.80f, 84);
+        tb.box("Abitacolo Taxi",     {-0.20f, 1.24f, 0}, {2.35f, 0.56f, 1.66f},{0.14f, 0.26f, 0.38f}, 0.95f, 128);
+        tb.box("Insegna Tetto Taxi", {-0.15f, 1.62f, 0}, {0.32f, 0.20f, 0.68f},{0.98f, 0.80f, 0.10f}, 0.50f, 48);
+        for (float wx : { -1.35f, 1.35f })
+            for (float wz : { -0.92f, 0.92f })
+                tb.shape(g.cylinder, "Ruota Taxi", {wx, 0.32f, wz}, {0.32f, 0.12f, 0.32f}, {0.10f, 0.10f, 0.12f}, 0.15f, 14, true, {90, 0, 0});
+        taxi.setTRS({11.5f, 0, 53.0f});
         scene.centerObjectPivot(taxiId);
     }
 
-    // 4. Deposito Carburante Avio (fuori perimetro Ovest, ben distante dalla taxiway Sud).
+    // 4. Deposito Carburante Avio (3 Serbatoi 3D OBJ + Stazione Pompe migliorata + platea).
     {
-        const std::size_t id = scene.addObject("Deposito Carburante Esterno");
+        const std::size_t id = scene.addObject("Stazione Pompe Carburante");
         Object& obj = scene.object(id);
-        obj.collidable = false;
-        obj.selectable = false;
-        obj.excludeFromAutoFit = true;
+        obj.collidable = true; obj.colliderPerPart = true; obj.excludeFromAutoFit = true;
+        PartBuilder b{scene, id, g};
 
-        const glm::vec3 tankWhite(0.92f, 0.94f, 0.96f);
-        const glm::vec3 stripeRed(0.84f, 0.16f, 0.16f);
-        for (int k = 0; k < 3; ++k) {
-            const float tx = -134.0f + k * 11.5f;
-            addShapePart(scene, id, g.cylinder, "Serbatoio Avio " + std::to_string(k + 1),
-                         glm::vec3(tx, 3.8f, -62.0f), glm::vec3(0.0f), glm::vec3(4.2f, 3.8f, 4.2f),
-                         tankWhite, glm::vec3(0.65f), 64.0f, nullptr, glm::vec2(1.0f), false);
-            addShapePart(scene, id, g.cylinder, "Fascia Serbatoio",
-                         glm::vec3(tx, 5.6f, -62.0f), glm::vec3(0.0f), glm::vec3(4.26f, 0.45f, 4.26f),
-                         stripeRed, glm::vec3(0.50f), 48.0f, nullptr, glm::vec2(1.0f), false);
+        const glm::vec3 darkSteel(0.20f, 0.24f, 0.30f), pipeSilver(0.76f, 0.80f, 0.84f);
+        const float px = -122.5f, pz = -50.0f;
+
+        b.texBox("Platea Contenimento Serbatoi", {px, 0.07f, -63.5f},  {36, 0.14f, 18}, hangarFlrTex, {8, 4}, {0.58f, 0.60f, 0.62f}, 0.20f, 24, false);
+        b.texBox("Bordo Sicurezza Platea",       {px, 0.16f, -54.55f}, {36, 0.18f, 0.24f}, hazardTex, {18, 0.5f}, {0.95f, 0.76f, 0.12f}, 0.15f, 16, false);
+        b.texBox("Piazzola Stazione Pompe",      {px, 0.05f, pz},      {17.5f, 0.10f, 10.5f}, pavingTex, {6, 3.5f}, {0.68f, 0.70f, 0.72f}, 0.18f, 18, false);
+
+        b.box("Basamento Stazione Pompe",        {px, 0.18f, pz}, {12.2f, 0.26f, 7.6f}, {0.56f, 0.58f, 0.60f}, 0.18f, 18, false);
+        b.texBox("Corpo Stazione Pompe",         {px, 2.55f, pz}, {11.6f, 4.5f, 7.0f}, wallTex, {3.5f, 1.4f}, {0.84f, 0.86f, 0.88f}, 0.24f, 28, true);
+        b.box("Zoccolo Stazione Pompe",          {px, 0.75f, pz}, {11.72f, 0.90f, 7.12f}, darkSteel, 0.35f, 32, false);
+        for (float cx : { px - 5.82f, px + 5.82f })
+            for (float cz : { pz - 3.52f, pz + 3.52f })
+                b.box("Pilastro Stazione Pompe", {cx, 2.60f, cz}, {0.32f, 4.7f, 0.32f}, darkSteel, 0.60f, 56, false);
+        b.tintedTexBox("Tetto Stazione Pompe",       {px, 4.98f, pz}, {13.2f, 0.36f, 8.4f}, corrugatedTex, {4, 2.5f}, {0.82f, 0.85f, 0.88f}, darkSteel, 0.55f, 48, false);
+        b.box("Fascia Tetto Stazione Pompe",         {px, 5.18f, pz}, {13.3f, 0.16f, 8.5f}, {0.08f, 0.34f, 0.68f}, 0.65f, 64, false);
+        b.tintedTexBox("Unita' HVAC Stazione Pompe", {px - 2.6f, 5.72f, pz - 0.6f}, {2.8f, 1.1f, 1.9f}, corrugatedTex, {1.5f, 1}, {0.75f, 0.78f, 0.82f}, pipeSilver, 0.55f, 48, false);
+        b.shape(g.cylinder, "Camino Sfiato Pompe",   {px + 3.2f, 6.15f, pz - 1.2f}, {0.28f, 1.05f, 0.28f}, pipeSilver, 0.85f, 96, false);
+        b.box("Porta Industriale Pompe", {px + 5.83f, 1.50f, pz}, {0.12f, 2.45f, 2.1f}, {0.30f, 0.36f, 0.44f}, 0.65f, 64, false);
+        b.box("Pensilina Porta Pompe",   {px + 6.45f, 2.90f, pz}, {1.35f, 0.14f, 2.8f}, darkSteel, 0.60f, 56, false);
+        b.lamp("Luce Ingresso Pompe",    {px + 6.20f, 2.80f, pz}, {0.24f, 0.08f, 0.90f}, {1.0f, 0.96f, 0.86f});
+        for (float wx : { px - 2.6f, px + 2.6f }) {
+            b.box("Cornice Finestra Pompe", {wx, 2.85f, pz + 3.53f}, {2.85f, 1.55f, 0.10f}, darkSteel, 0.55f, 56, false);
+            b.box("Vetro Finestra Pompe",   {wx, 2.85f, pz + 3.58f}, {2.55f, 1.28f, 0.04f}, {0.16f, 0.36f, 0.56f}, 0.95f, 128, false);
         }
-        addBoxPart(scene, id, g.cube, "Cabina Pompe Carburante",
-                   glm::vec3(-122.5f, 2.2f, -50.0f), glm::vec3(11.0f, 4.4f, 6.5f),
-                   wallTex ? glm::vec3(1.0f) : glm::vec3(0.82f, 0.84f, 0.86f),
-                   glm::vec3(0.25f), 24.0f, wallTex, glm::vec2(2.5f, 1.2f), false);
-        addBoxPart(scene, id, g.cube, "Fascia Sicurezza Deposito",
-                   glm::vec3(-122.5f, 0.55f, -46.7f), glm::vec3(10.8f, 0.9f, 0.08f),
-                   hazardTex ? glm::vec3(1.0f) : glm::vec3(0.95f, 0.76f, 0.12f),
-                   glm::vec3(0.15f), 16.0f, hazardTex, glm::vec2(6.0f, 0.6f), false);
+        b.texBox("Fascia Sicurezza Deposito", {px, 0.72f, pz + 3.60f}, {11.4f, 0.45f, 0.06f}, hazardTex, {8, 0.5f}, {0.95f, 0.76f, 0.12f}, 0.15f, 16, false);
+        b.box("Cassetta Antincendio Pompe",   {px + 5.86f, 1.65f, pz + 2.15f}, {0.22f, 0.85f, 0.65f}, {0.84f, 0.14f, 0.14f}, 0.75f, 64, false);
+
+        // 3 Istanze del modello 3D OBJ Serbatoio Carburante (caricato 1 volta + hitbox attiva).
+        spawnObjInstances(scene, textures, "models/serbatoio/serbatoio.obj", "Serbatoio Carburante", {
+            { { -133.5f, 0.14f, -63.5f }, 90.0f, 14.5f, true, true },
+            { { -122.5f, 0.14f, -63.5f }, 90.0f, 14.5f, true, true },
+            { { -111.5f, 0.14f, -63.5f }, 90.0f, 14.5f, true, true }
+        });
     }
 }
 
@@ -1719,45 +1011,28 @@ void buildFloodlightTower(Scene& scene, const AirportGeometries& g,
                           const std::string& name, const glm::vec3& worldPos, float rotY) {
     const std::size_t id = scene.addObject(name);
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = true; // Solo plinto e palo bloccano a terra; i proiettori a 12m no.
+    obj.collidable = true; obj.colliderPerPart = true;
+    PartBuilder b{scene, id, g};
 
-    addBoxPart(scene, id, g.cube, "Plinto Cemento",
-               glm::vec3(0.0f, 0.40f, 0.0f), glm::vec3(1.1f, 0.80f, 1.1f),
-               glm::vec3(0.55f, 0.57f, 0.60f), glm::vec3(0.15f), 14.0f);
-    addShapePart(scene, id, g.cylinder, "Palo Metallico",
-                 glm::vec3(0.0f, 6.4f, 0.0f), glm::vec3(0.0f), glm::vec3(0.18f, 6.0f, 0.18f),
-                 glm::vec3(0.70f, 0.74f, 0.78f), glm::vec3(0.85f), 96.0f);
-    addBoxPart(scene, id, g.cube, "Traversa Proiettori",
-               glm::vec3(0.0f, 12.3f, 0.40f), glm::vec3(2.8f, 0.22f, 0.95f),
-               glm::vec3(0.24f, 0.28f, 0.34f), glm::vec3(0.70f), 64.0f);
-    addBoxPart(scene, id, g.cube, "Proiettore Sinistro",
-               glm::vec3(-0.92f, 12.2f, 0.85f), glm::vec3(0.72f, 0.46f, 0.22f),
-               glm::vec3(0.95f, 0.98f, 1.0f), glm::vec3(1.0f), 128.0f);
-    addBoxPart(scene, id, g.cube, "Proiettore Destro",
-               glm::vec3(0.92f, 12.2f, 0.85f), glm::vec3(0.72f, 0.46f, 0.22f),
-               glm::vec3(0.95f, 0.98f, 1.0f), glm::vec3(1.0f), 128.0f);
+    b.box("Plinto Cemento", {0, 0.40f, 0}, {1.1f, 0.80f, 1.1f}, {0.55f, 0.57f, 0.60f}, 0.15f, 14);
+    b.shape(g.cylinder, "Palo Metallico", {0, 6.4f, 0}, {0.18f, 6.0f, 0.18f}, {0.70f, 0.74f, 0.78f}, 0.85f, 96);
+    b.box("Traversa Proiettori", { 0.0f,  12.3f, 0.40f}, {2.8f, 0.22f, 0.95f}, {0.24f, 0.28f, 0.34f}, 0.70f, 64);
+    b.box("Proiettore Sinistro", {-0.92f, 12.2f, 0.85f}, {0.72f, 0.46f, 0.22f}, {0.95f, 0.98f, 1.0f}, 1.0f, 128);
+    b.box("Proiettore Destro",   { 0.92f, 12.2f, 0.85f}, {0.72f, 0.46f, 0.22f}, {0.95f, 0.98f, 1.0f}, 1.0f, 128);
 
-    obj.setTRS(worldPos, glm::vec3(0.0f, rotY, 0.0f));
+    obj.setTRS(worldPos, {0, rotY, 0});
     scene.centerObjectPivot(id);
 }
 
 void buildWindsock(Scene& scene, const AirportGeometries& g, const glm::vec3& worldPos) {
     const std::size_t id = scene.addObject("Manica a Vento");
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = true; // Solo base e asta collidono a terra; la manica e' a 6.8m.
+    obj.collidable = true; obj.colliderPerPart = true;
+    PartBuilder b{scene, id, g};
 
-    addShapePart(scene, id, g.cylinder, "Base",
-                 glm::vec3(0.0f, 0.22f, 0.0f), glm::vec3(0.0f), glm::vec3(0.50f, 0.22f, 0.50f),
-                 glm::vec3(0.55f, 0.57f, 0.60f), glm::vec3(0.15f), 16.0f);
-    addShapePart(scene, id, g.cylinder, "Asta",
-                 glm::vec3(0.0f, 3.6f, 0.0f), glm::vec3(0.0f), glm::vec3(0.08f, 3.4f, 0.08f),
-                 glm::vec3(0.88f, 0.90f, 0.92f), glm::vec3(0.75f), 80.0f);
-    addShapePart(scene, id, g.cone, "Manica Arancione",
-                 glm::vec3(1.45f, 6.8f, 0.0f), glm::vec3(0.0f, 0.0f, -82.0f),
-                 glm::vec3(0.48f, 1.55f, 0.48f),
-                 glm::vec3(0.98f, 0.42f, 0.06f), glm::vec3(0.25f), 20.0f);
+    b.shape(g.cylinder, "Base", {0, 0.22f, 0}, {0.50f, 0.22f, 0.50f}, {0.55f, 0.57f, 0.60f}, 0.15f, 16);
+    b.shape(g.cylinder, "Asta", {0, 3.6f,  0}, {0.08f, 3.4f,  0.08f}, {0.88f, 0.90f, 0.92f}, 0.75f, 80);
+    b.shape(g.cone, "Manica Arancione", {1.45f, 6.8f, 0}, {0.48f, 1.55f, 0.48f}, {0.98f, 0.42f, 0.06f}, 0.25f, 20, true, {0, 0, -82});
 
     obj.setTRS(worldPos);
     scene.centerObjectPivot(id);
@@ -1767,19 +1042,12 @@ void buildFlagpole(Scene& scene, const AirportGeometries& g,
                    std::shared_ptr<Texture2D> flagTex, const glm::vec3& worldPos) {
     const std::size_t id = scene.addObject("Bandiera Aeroporto");
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = true; // Solo basamento e pennone collidono; il drappo e' a 8m.
+    obj.collidable = true; obj.colliderPerPart = true;
+    PartBuilder b{scene, id, g};
 
-    addBoxPart(scene, id, g.cube, "Basamento",
-               glm::vec3(0.0f, 0.28f, 0.0f), glm::vec3(1.0f, 0.56f, 1.0f),
-               glm::vec3(0.72f, 0.74f, 0.76f), glm::vec3(0.20f), 16.0f);
-    addShapePart(scene, id, g.cylinder, "Pennone",
-                 glm::vec3(0.0f, 4.6f, 0.0f), glm::vec3(0.0f), glm::vec3(0.07f, 4.3f, 0.07f),
-                 glm::vec3(0.84f, 0.87f, 0.90f), glm::vec3(0.90f), 110.0f);
-    addBoxPart(scene, id, g.cube, "Drappo Bandiera",
-               glm::vec3(1.15f, 8.1f, 0.0f), glm::vec3(2.25f, 1.38f, 0.05f),
-               flagTex ? glm::vec3(1.0f) : glm::vec3(0.15f, 0.65f, 0.30f),
-               glm::vec3(0.15f), 16.0f, flagTex, glm::vec2(1.0f));
+    b.box("Basamento", {0, 0.28f, 0}, {1.0f, 0.56f, 1.0f}, {0.72f, 0.74f, 0.76f}, 0.20f, 16);
+    b.shape(g.cylinder, "Pennone", {0, 4.6f, 0}, {0.07f, 4.3f, 0.07f}, {0.84f, 0.87f, 0.90f}, 0.90f, 110);
+    b.texBox("Drappo Bandiera", {1.15f, 8.1f, 0}, {2.25f, 1.38f, 0.05f}, flagTex, {1, 1}, {0.15f, 0.65f, 0.30f}, 0.15f, 16);
 
     obj.setTRS(worldPos);
     scene.centerObjectPivot(id);
@@ -1789,115 +1057,59 @@ void buildBaggageCart(Scene& scene, const AirportGeometries& g,
                       const std::string& name, const glm::vec3& worldPos, float rotY) {
     const std::size_t id = scene.addObject(name);
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = false;
+    obj.collidable = true; obj.colliderPerPart = false;
+    PartBuilder b{scene, id, g};
 
-    addBoxPart(scene, id, g.cube, "Pianale Carrello",
-               glm::vec3(0.0f, 0.42f, 0.0f), glm::vec3(2.8f, 0.14f, 1.45f),
-               glm::vec3(0.92f, 0.72f, 0.12f), glm::vec3(0.45f), 32.0f);
-    const float wx[2] = {-1.0f, 1.0f};
-    const float wz[2] = {-0.62f, 0.62f};
-    for (int i = 0; i < 2; ++i)
-        for (int j = 0; j < 2; ++j)
-            addShapePart(scene, id, g.cylinder, "Ruota",
-                         glm::vec3(wx[i], 0.22f, wz[j]), glm::vec3(90.0f, 0.0f, 0.0f),
-                         glm::vec3(0.22f, 0.10f, 0.22f),
-                         glm::vec3(0.10f, 0.10f, 0.12f), glm::vec3(0.12f), 12.0f);
+    b.box("Pianale Carrello", {0, 0.42f, 0}, {2.8f, 0.14f, 1.45f}, {0.92f, 0.72f, 0.12f}, 0.45f, 32);
+    for (float wx : { -1.0f, 1.0f })
+        for (float wz : { -0.62f, 0.62f })
+            b.shape(g.cylinder, "Ruota", {wx, 0.22f, wz}, {0.22f, 0.10f, 0.22f}, {0.10f, 0.10f, 0.12f}, 0.12f, 12, true, {90, 0, 0});
+    b.box("Valigia Rossa", {-0.75f, 0.74f,  0.0f},  {0.85f, 0.50f, 0.62f}, {0.82f, 0.16f, 0.18f}, 0.65f, 56);
+    b.box("Valigia Blu",   { 0.25f, 0.78f, -0.15f}, {0.75f, 0.58f, 0.56f}, {0.14f, 0.34f, 0.72f}, 0.70f, 64);
+    b.box("Valigia Verde", { 0.95f, 0.68f,  0.18f}, {0.55f, 0.38f, 0.48f}, {0.16f, 0.58f, 0.34f}, 0.35f, 24);
 
-    addBoxPart(scene, id, g.cube, "Valigia Rossa",
-               glm::vec3(-0.75f, 0.74f, 0.0f), glm::vec3(0.85f, 0.50f, 0.62f),
-               glm::vec3(0.82f, 0.16f, 0.18f), glm::vec3(0.65f), 56.0f);
-    addBoxPart(scene, id, g.cube, "Valigia Blu",
-               glm::vec3(0.25f, 0.78f, -0.15f), glm::vec3(0.75f, 0.58f, 0.56f),
-               glm::vec3(0.14f, 0.34f, 0.72f), glm::vec3(0.70f), 64.0f);
-    addBoxPart(scene, id, g.cube, "Valigia Verde",
-               glm::vec3(0.95f, 0.68f, 0.18f), glm::vec3(0.55f, 0.38f, 0.48f),
-               glm::vec3(0.16f, 0.58f, 0.34f), glm::vec3(0.35f), 24.0f);
-
-    obj.setTRS(worldPos, glm::vec3(0.0f, rotY, 0.0f));
+    obj.setTRS(worldPos, {0, rotY, 0});
     scene.centerObjectPivot(id);
 }
 
 void buildPerimeterFences(Scene& scene, const AirportGeometries& g) {
     const std::size_t id = scene.addObject("Recinzione Perimetrale");
     Object& obj = scene.object(id);
-    obj.collidable = true;
-    obj.colliderPerPart = true;
-    obj.excludeFromAutoFit = true;
+    obj.collidable = true; obj.colliderPerPart = true; obj.excludeFromAutoFit = true;
+    PartBuilder b{scene, id, g};
 
-    const glm::vec3 railCol(0.55f, 0.60f, 0.66f);
-    const glm::vec3 postCol(0.32f, 0.36f, 0.42f);
-
-    // Perimetro percorribile: X in [-92, +92] (184m), Z in [-78, +46] (124m).
-    // Lato Nord (Z = -78) diviso in 3 tratti per lasciare 2 ampi varchi taxiway (30m ciascuno)
-    // centrati a X = -40 ([-55, -25]) e X = +40 ([+25, +55]) per il passaggio degli aerei in pista!
-    struct FenceSeg { const char* name; float xMin; float xMax; };
+    const glm::vec3 railCol(0.55f, 0.60f, 0.66f), postCol(0.32f, 0.36f, 0.42f);
+    // Lato Nord (Z=-78) con 2 varchi taxiway da 30m a X=-40 e X=+40.
+    struct FenceSeg { const char* name; float xMin, xMax; };
     const FenceSeg northFences[3] = {
-        { "Barriera Nord Ovest",   -92.0f, -55.0f },
-        { "Barriera Nord Centro",  -25.0f,  25.0f },
-        { "Barriera Nord Est",      55.0f,  92.0f }
+        { "Barriera Nord Ovest", -92, -55 }, { "Barriera Nord Centro", -25, 25 }, { "Barriera Nord Est", 55, 92 }
     };
     for (const FenceSeg& seg : northFences) {
-        const float w = seg.xMax - seg.xMin;
-        const float cx = 0.5f * (seg.xMin + seg.xMax);
-        addBoxPart(scene, id, g.cube, std::string(seg.name) + " Sup",
-                   glm::vec3(cx, 1.35f, -78.0f), glm::vec3(w, 0.14f, 0.16f),
-                   railCol, glm::vec3(0.60f), 48.0f, nullptr, glm::vec2(1.0f), true);
-        addBoxPart(scene, id, g.cube, std::string(seg.name) + " Inf",
-                   glm::vec3(cx, 0.65f, -78.0f), glm::vec3(w, 0.14f, 0.16f),
-                   railCol, glm::vec3(0.60f), 48.0f, nullptr, glm::vec2(1.0f), false);
-        for (float x = seg.xMin; x <= seg.xMax + 0.1f; x += 7.5f) {
-            const float px = std::min(x, seg.xMax);
-            addBoxPart(scene, id, g.cube, "Paletto Nord",
-                       glm::vec3(px, 0.85f, -78.0f), glm::vec3(0.16f, 1.7f, 0.16f),
-                       postCol, glm::vec3(0.65f), 64.0f, nullptr, glm::vec2(1.0f), false);
-        }
+        const float w = seg.xMax - seg.xMin, cx = 0.5f * (seg.xMin + seg.xMax);
+        b.box(std::string(seg.name) + " Sup", {cx, 1.35f, -78}, {w, 0.14f, 0.16f}, railCol, 0.60f, 48, true);
+        b.box(std::string(seg.name) + " Inf", {cx, 0.65f, -78}, {w, 0.14f, 0.16f}, railCol, 0.60f, 48, false);
+        for (float x = seg.xMin; x <= seg.xMax + 0.1f; x += 7.5f)
+            b.box("Paletto Nord", {std::min(x, seg.xMax), 0.85f, -78}, {0.16f, 1.7f, 0.16f}, postCol, 0.65f, 64, false);
     }
 
-    // Barriera Sud aperta dietro il Terminal (X in [-32, +32]) per collegare l'ingresso alla strada,
-    // con raccordi laterali che mantengono separato il piazzale airside dal viale pubblico!
-    addBoxPart(scene, id, g.cube, "Barriera Sud Ovest",
-               glm::vec3(-62.0f, 1.15f, 46.0f), glm::vec3(60.2f, 1.8f, 0.22f),
-               postCol, glm::vec3(0.25f), 20.0f, nullptr, glm::vec2(1.0f), true);
-    addBoxPart(scene, id, g.cube, "Raccordo Recinzione Sud Ovest",
-               glm::vec3(-32.0f, 1.15f, 44.0f), glm::vec3(0.22f, 1.8f, 4.2f),
-               postCol, glm::vec3(0.25f), 20.0f, nullptr, glm::vec2(1.0f), true);
-    addBoxPart(scene, id, g.cube, "Barriera Sud Est",
-               glm::vec3( 62.0f, 1.15f, 46.0f), glm::vec3(60.2f, 1.8f, 0.22f),
-               postCol, glm::vec3(0.25f), 20.0f, nullptr, glm::vec2(1.0f), true);
-    addBoxPart(scene, id, g.cube, "Raccordo Recinzione Sud Est",
-               glm::vec3( 32.0f, 1.15f, 44.0f), glm::vec3(0.22f, 1.8f, 4.2f),
-               postCol, glm::vec3(0.25f), 20.0f, nullptr, glm::vec2(1.0f), true);
-
-    addBoxPart(scene, id, g.cube, "Barriera Ovest",
-               glm::vec3(-92.0f, 1.15f, -16.0f), glm::vec3(0.22f, 1.8f, 124.2f),
-               postCol, glm::vec3(0.25f), 20.0f, nullptr, glm::vec2(1.0f), true);
-    addBoxPart(scene, id, g.cube, "Barriera Est",
-               glm::vec3(92.0f, 1.15f, -16.0f), glm::vec3(0.22f, 1.8f, 124.2f),
-               postCol, glm::vec3(0.25f), 20.0f, nullptr, glm::vec2(1.0f), true);
+    // Barriera Sud aperta dietro il Terminal (X in [-32, +32]) + barriere Ovest/Est.
+    b.box("Barriera Sud Ovest",            {-62, 1.15f,  46}, {60.2f, 1.8f, 0.22f}, postCol, 0.25f, 20, true);
+    b.box("Raccordo Recinzione Sud Ovest", {-32, 1.15f,  44}, {0.22f, 1.8f, 4.2f},  postCol, 0.25f, 20, true);
+    b.box("Barriera Sud Est",              { 62, 1.15f,  46}, {60.2f, 1.8f, 0.22f}, postCol, 0.25f, 20, true);
+    b.box("Raccordo Recinzione Sud Est",   { 32, 1.15f,  44}, {0.22f, 1.8f, 4.2f},  postCol, 0.25f, 20, true);
+    b.box("Barriera Ovest",                {-92, 1.15f, -16}, {0.22f, 1.8f, 124.2f},postCol, 0.25f, 20, true);
+    b.box("Barriera Est",                  { 92, 1.15f, -16}, {0.22f, 1.8f, 124.2f},postCol, 0.25f, 20, true);
 }
 
 void buildSafetyCones(Scene& scene, const AirportGeometries& g) {
-    const glm::vec3 positions[] = {
-        { -54.0f, 0.0f, -26.0f },
-        { -54.0f, 0.0f,  -8.0f },
-        { -49.0f, 0.0f,  11.5f },
-        { -17.0f, 0.0f,  12.0f },
-        {  17.0f, 0.0f,  12.0f },
-        {  49.0f, 0.0f,  11.5f },
-        {  58.0f, 0.0f, -15.5f },
-        {  58.0f, 0.0f,   3.5f }
+    const glm::vec3 pos[8] = {
+        {-54,0,-26}, {-54,0,-8}, {-49,0,11.5f}, {-17,0,12}, {17,0,12}, {49,0,11.5f}, {58,0,-15.5f}, {58,0,3.5f}
     };
     const std::size_t id = scene.addObject("Coni di Sicurezza");
-    Object& obj = scene.object(id);
-    obj.collidable = false;
-    for (int i = 0; i < 8; ++i) {
-        addShapePart(scene, id, g.cone, "Cono " + std::to_string(i + 1),
-                     positions[i] + glm::vec3(0.0f, 0.42f, 0.0f),
-                     glm::vec3(0.0f), glm::vec3(0.26f, 0.42f, 0.26f),
-                     glm::vec3(0.98f, 0.36f, 0.05f), glm::vec3(0.40f), 32.0f,
-                     nullptr, glm::vec2(1.0f), false);
-    }
+    scene.object(id).collidable = false;
+    PartBuilder b{scene, id, g};
+    for (int i = 0; i < 8; ++i)
+        b.shape(g.cone, "Cono " + std::to_string(i + 1), pos[i] + glm::vec3(0, 0.42f, 0), {0.26f, 0.42f, 0.26f}, {0.98f, 0.36f, 0.05f}, 0.40f, 32, false);
 }
 
 // =============================================================================
@@ -2038,191 +1250,102 @@ void AirportBuilder::build(Scene& scene,
     // 2. Grande Terminal Passeggeri (64m x 18m x 8m, 3 Gate + Ingresso Sud) e arredi interni collidibili.
     buildTerminal(scene, g, termFloorTex, termWallTex, westWallTex, hazardTex, departuresTex,
                   carpetTex, marbleTex, entranceSignTex);
-    buildCheckInDesk(scene, g, hazardTex, marbleTex, "Banco Check-in 1", glm::vec3(-25.0f, 0.0f, 39.8f));
-    buildCheckInDesk(scene, g, hazardTex, marbleTex, "Banco Check-in 2", glm::vec3(-18.5f, 0.0f, 39.8f));
-    buildCheckInDesk(scene, g, hazardTex, marbleTex, "Banco Check-in 3", glm::vec3(-12.0f, 0.0f, 39.8f));
-    buildCheckInDesk(scene, g, hazardTex, marbleTex, "Banco Check-in 4", glm::vec3( -5.5f, 0.0f, 39.8f));
+    const float checkInX[4] = { -25.0f, -18.5f, -12.0f, -5.5f };
+    for (int i = 0; i < 4; ++i)
+        buildCheckInDesk(scene, g, hazardTex, marbleTex, "Banco Check-in " + std::to_string(i + 1), { checkInX[i], 0.0f, 39.8f });
 
-    // Zone attesa passeggeri sul lato Est del Terminal (distanziate dalle colonne a Z = 31.0).
-    buildWaitingBench(scene, g, carpetTex, "Panchina Attesa 1", glm::vec3(11.0f, 0.0f, 34.2f), 180.0f);
-    buildWaitingBench(scene, g, carpetTex, "Panchina Attesa 2", glm::vec3(17.5f, 0.0f, 34.2f), 180.0f);
-    buildWaitingBench(scene, g, carpetTex, "Panchina Attesa 3", glm::vec3(24.0f, 0.0f, 34.2f), 180.0f);
-    buildWaitingBench(scene, g, carpetTex, "Panchina Attesa 4", glm::vec3(11.0f, 0.0f, 29.0f), 180.0f);
-    buildWaitingBench(scene, g, carpetTex, "Panchina Attesa 5", glm::vec3(17.5f, 0.0f, 29.0f), 180.0f);
-    buildWaitingBench(scene, g, carpetTex, "Panchina Attesa 6", glm::vec3(24.0f, 0.0f, 29.0f), 180.0f);
+    // Zone attesa passeggeri sul lato Est del Terminal (2 file x 3 panchine, distanziate dalle colonne).
+    int benchIdx = 0;
+    for (float bz : { 34.2f, 29.0f })
+        for (float bx : { 11.0f, 17.5f, 24.0f })
+            buildWaitingBench(scene, g, carpetTex, "Panchina Attesa " + std::to_string(++benchIdx), { bx, 0.0f, bz }, 180.0f);
 
-    // Nuovi arredi interni Terminal: banchi Gate, varchi sicurezza percorribili, Caffe', Info, piante e valigie.
-    buildGateDesk(scene, g, marbleTex, "Banco Gate A1", glm::vec3(-17.2f, 0.0f, 25.8f));
-    buildGateDesk(scene, g, marbleTex, "Banco Gate A2", glm::vec3( -4.8f, 0.0f, 25.8f));
-    buildGateDesk(scene, g, marbleTex, "Banco Gate A3", glm::vec3( 17.2f, 0.0f, 25.8f));
+    // Banchi Gate, Varchi Sicurezza percorribili, Caffe', 5 Piante OBJ e Valigie.
+    const std::pair<const char*, float> gateDesks[3] = { {"Banco Gate A1", -17.2f}, {"Banco Gate A2", -4.8f}, {"Banco Gate A3", 17.2f} };
+    for (const auto& gd : gateDesks)
+        buildGateDesk(scene, g, marbleTex, gd.first, { gd.second, 0.0f, 25.8f });
 
-    buildSecurityGate(scene, g, hazardTex, "Varco Sicurezza 1", glm::vec3(-4.6f, 0.0f, 31.8f));
-    buildSecurityGate(scene, g, hazardTex, "Varco Sicurezza 2", glm::vec3( 3.0f, 0.0f, 31.8f));
+    buildSecurityGate(scene, g, hazardTex, "Varco Sicurezza 1", { -4.6f, 0.0f, 31.8f });
+    buildSecurityGate(scene, g, hazardTex, "Varco Sicurezza 2", {  3.0f, 0.0f, 31.8f });
+    buildAirportCafe(scene, g, woodTex, marbleTex, cafeMenuTex, { -29.2f, 0.0f, 29.8f }, 90.0f);
 
-    buildAirportCafe(scene, g, woodTex, marbleTex, cafeMenuTex, glm::vec3(-29.2f, 0.0f, 29.8f), 90.0f);
-    buildInfoKiosk(scene, g, marbleTex, glm::vec3(27.8f, 0.0f, 38.8f), -35.0f);
-
-    // 5 Piante ornamentali 3D OBJ (pianta1.obj e pianta2.obj) nel Terminal,
-    // ciascuna caricata UNA sola volta in GPU e replicata con duplicateObject().
-    {
-        struct PlantSpot { glm::vec3 pos; float rotY; float height; int modelIdx; };
-        const PlantSpot spots[] = {
-            { { -28.8f, 0.05f, 25.5f },  25.0f, 2.5f, 1 },
-            { {  28.8f, 0.05f, 25.5f }, 140.0f, 2.5f, 1 },
-            { {  -8.5f, 0.05f, 34.6f },  15.0f, 1.9f, 0 },
-            { {   7.2f, 0.05f, 34.6f }, 205.0f, 1.9f, 0 },
-            { { -28.8f, 0.05f, 38.5f },  75.0f, 2.4f, 1 }
-        };
-        const char* plantPaths[2] = {
-            "models/piante/pianta1.obj",
-            "models/piante/pianta2.obj"
-        };
-        constexpr std::size_t kInv = static_cast<std::size_t>(-1);
-        std::size_t basePlant[2] = { kInv, kInv };
-        bool tried[2] = { false, false };
-
-        int pIdx = 0;
-        for (const PlantSpot& ps : spots) {
-            ++pIdx;
-            const int m = ps.modelIdx;
-            if (!tried[m]) {
-                tried[m] = true;
-                basePlant[m] = loadObjSlotOnGround(
-                    scene, textures, plantPaths[m],
-                    ps.pos, glm::vec3(0.0f, ps.rotY, 0.0f),
-                    ps.height, "Pianta Terminal " + std::to_string(pIdx) + " (OBJ)");
-            } else if (basePlant[m] != kInv) {
-                const std::size_t copyId = scene.duplicateObject(basePlant[m]);
-                Object& copyObj = scene.object(copyId);
-                copyObj.name = "Pianta Terminal " + std::to_string(pIdx) + " (OBJ)";
-                copyObj.collidable = true;
-                copyObj.colliderPerPart = false;
-                placeObjectOnGround(scene, copyId, ps.pos,
-                                    glm::vec3(0.0f, ps.rotY, 0.0f),
-                                    ps.height * 0.5f);
-            }
-        }
-    }
-
-    buildLuggageCluster(scene, g, "Valigie Check-in 1", glm::vec3(-22.2f, 0.0f, 36.2f),  15.0f);
-    buildLuggageCluster(scene, g, "Valigie Check-in 2", glm::vec3(-13.8f, 0.0f, 36.2f), -25.0f);
-    buildLuggageCluster(scene, g, "Valigie Attesa",     glm::vec3( 14.2f, 0.0f, 31.6f),  40.0f);
-
-    // 3. Grande Hangar Aeronautico (Ovest), Vetrina Speculare, Banco, Scaffali, GPU e Cassetta OBJ.
-    buildHangar(scene, g, hangarFlrTex, corrugatedTex, hazardTex);
-    buildSpecularShowcase(scene, g, hazardTex, glm::vec3(-61.5f, 0.0f, -7.0f));
-    buildMaintenanceBench(scene, g, woodTex, glm::vec3(-82.0f, 0.0f, -5.5f));
-    buildIndustrialRack(scene, g, woodTex, "Scaffale Ricambi Ovest", glm::vec3(-86.5f, 0.0f, -11.0f), 90.0f);
-    buildIndustrialRack(scene, g, woodTex, "Scaffale Ricambi Nord",  glm::vec3(-64.5f, 0.0f, -30.5f),  0.0f);
-    buildGroundPowerUnit(scene, g, hazardTex, glm::vec3(-72.0f, 0.0f, -6.2f), 15.0f);
-
-    // Modello 3D OBJ Cassetta degli Attrezzi (caricato 1 volta e istanziato sul banco e vicino al Jet).
-    const std::string toolboxPath = findFirstExisting({
-        "models/CassettaAttrezzi/cassetta.obj",
-        "models/cassetta/cassetta.obj"
+    spawnObjInstances(scene, textures, "models/piante/pianta1.obj", "Pianta Terminal", {
+        { { -8.5f, 0.05f, 34.6f },  15.0f, 1.9f, true, false, "Pianta Terminal 3 (OBJ)" },
+        { {  7.2f, 0.05f, 34.6f }, 205.0f, 1.9f, true, false, "Pianta Terminal 4 (OBJ)" }
     });
-    if (!toolboxPath.empty()) {
-        constexpr std::size_t kInvalidIdx = static_cast<std::size_t>(-1);
-        const std::size_t tb1 = loadObjSlotOnGround(
-            scene, textures, toolboxPath,
-            glm::vec3(-81.2f, 1.02f, -5.45f), glm::vec3(0.0f, 18.0f, 0.0f),
-            0.85f, "Cassetta Attrezzi Banco (OBJ)");
-        if (tb1 != kInvalidIdx) {
-            scene.object(tb1).collidable = false; // Gia' sopra il Banco Manutenzione collidibile.
-            const std::size_t tb2 = scene.duplicateObject(tb1);
-            Object& tb2Obj = scene.object(tb2);
-            tb2Obj.name = "Cassetta Attrezzi Jet (OBJ)";
-            tb2Obj.collidable = true;
-            tb2Obj.colliderPerPart = false;
-            placeObjectOnGround(scene, tb2,
-                                glm::vec3(-65.6f, 0.05f, -13.8f),
-                                glm::vec3(0.0f, -32.0f, 0.0f),
-                                0.48f); // ~0.96m lunghezza a terra vicino alla scala manutenzione
-        }
-    }
+    spawnObjInstances(scene, textures, "models/piante/pianta2.obj", "Pianta Terminal", {
+        { { -28.8f, 0.05f, 25.5f },  25.0f, 2.5f, true, false, "Pianta Terminal 1 (OBJ)" },
+        { {  28.8f, 0.05f, 25.5f }, 140.0f, 2.5f, true, false, "Pianta Terminal 2 (OBJ)" },
+        { { -28.8f, 0.05f, 38.5f },  75.0f, 2.4f, true, false, "Pianta Terminal 5 (OBJ)" }
+    });
 
-    // 4. Nuova Torre di Controllo ATC architettonica (~33m + radar rotante).
-    buildControlTower(scene, g, termWallTex, corrugatedTex, glm::vec3(68.0f, 0.0f, -48.0f));
+    buildLuggageCluster(scene, g, "Valigie Check-in 1", { -22.2f, 0.0f, 36.2f },  15.0f);
+    buildLuggageCluster(scene, g, "Valigie Check-in 2", { -13.8f, 0.0f, 36.2f }, -25.0f);
+    buildLuggageCluster(scene, g, "Valigie Attesa",     {  14.2f, 0.0f, 31.6f },  40.0f);
 
-    // 4b. Paesaggio esterno (montagne, alberi OBJ con hitbox tronco, viale/piazzale ingresso, deposito carburante).
-    buildOuterLandscape(scene, textures, collisions, g, termWallTex, hazardTex, apronTex, pavingTex);
+    // 3. Grande Hangar Aeronautico (Ovest), Vetrina Speculare, Banco, Scaffali, GPU e Cassette OBJ.
+    buildHangar(scene, g, hangarFlrTex, corrugatedTex, hazardTex);
+    buildSpecularShowcase(scene, g, hazardTex, { -61.5f, 0.0f, -7.0f });
+    buildMaintenanceBench(scene, g, woodTex,   { -82.0f, 0.0f, -5.5f });
+    buildIndustrialRack(scene, g, woodTex, "Scaffale Ricambi Ovest", { -86.5f, 0.0f, -11.0f }, 90.0f);
+    buildIndustrialRack(scene, g, woodTex, "Scaffale Ricambi Nord",  { -64.5f, 0.0f, -30.5f },  0.0f);
+    buildGroundPowerUnit(scene, g, hazardTex,  { -72.0f, 0.0f, -6.2f }, 15.0f);
+
+    spawnObjInstances(scene, textures, findFirstExisting({"models/CassettaAttrezzi/cassetta.obj", "models/cassetta/cassetta.obj"}),
+                      "Cassetta Attrezzi", {
+        { { -81.2f, 1.02f,  -5.45f },  18.0f, 0.85f, false, false, "Cassetta Attrezzi Banco (OBJ)" },
+        { { -65.6f, 0.05f, -13.80f }, -32.0f, 0.96f, true,  false, "Cassetta Attrezzi Jet (OBJ)" }
+    });
+
+    // 4. Nuova Torre di Controllo ATC architettonica (~33m + radar rotante) e Paesaggio esterno.
+    buildControlTower(scene, g, termWallTex, corrugatedTex, { 68.0f, 0.0f, -48.0f });
+    buildOuterLandscape(scene, textures, collisions, g, termWallTex, hazardTex, apronTex, pavingTex,
+                        corrugatedTex, hangarFlrTex);
 
     // 5. Oggetti composti sul piazzale (4 Torri faro, Manica a vento, Bandiera, 2 Carrelli, Coni).
-    buildFloodlightTower(scene, g, "Torre Faro Hangar Sud",   glm::vec3(-52.0f, 0.0f,   8.0f),   45.0f);
-    buildFloodlightTower(scene, g, "Torre Faro Hangar Nord",  glm::vec3(-52.0f, 0.0f, -38.0f),  135.0f);
-    buildFloodlightTower(scene, g, "Torre Faro Terminal Est", glm::vec3( 52.0f, 0.0f,  10.0f), -135.0f);
-    buildFloodlightTower(scene, g, "Torre Faro Torre ATC",    glm::vec3( 52.0f, 0.0f, -42.0f),  -45.0f);
-    buildWindsock(scene, g, glm::vec3(80.0f, 0.0f, -66.0f));
-    buildFlagpole(scene, g, flagTex, glm::vec3(39.0f, 0.0f, 20.5f));
-    buildBaggageCart(scene, g, "Carrello Bagagli Gate A1", glm::vec3(-18.0f, 0.0f, 14.0f),  18.0f);
-    buildBaggageCart(scene, g, "Carrello Bagagli Gate A3", glm::vec3( 18.0f, 0.0f, 13.5f), -22.0f);
+    struct TowerSpec { const char* name; glm::vec3 pos; float rotY; };
+    const TowerSpec towers[4] = {
+        { "Torre Faro Hangar Sud",   { -52.0f, 0.0f,   8.0f },   45.0f },
+        { "Torre Faro Hangar Nord",  { -52.0f, 0.0f, -38.0f },  135.0f },
+        { "Torre Faro Terminal Est", {  52.0f, 0.0f,  10.0f }, -135.0f },
+        { "Torre Faro Torre ATC",    {  52.0f, 0.0f, -42.0f },  -45.0f }
+    };
+    for (const auto& t : towers) buildFloodlightTower(scene, g, t.name, t.pos, t.rotY);
+    buildWindsock(scene, g, { 80.0f, 0.0f, -66.0f });
+    buildFlagpole(scene, g, flagTex, { 39.0f, 0.0f, 20.5f });
+    buildBaggageCart(scene, g, "Carrello Bagagli Gate A1", { -18.0f, 0.0f, 14.0f },  18.0f);
+    buildBaggageCart(scene, g, "Carrello Bagagli Gate A3", {  18.0f, 0.0f, 13.5f }, -22.0f);
     buildSafetyCones(scene, g);
 
-    // 6. Recinzioni fisiche perimetrali + limiti mondo ampliati sia a Nord (circuito pista)
-    //    sia a Sud (piazzale pedonale d'ingresso, strisce pedonali e viale di accesso)!
+    // 6. Recinzioni fisiche perimetrali + limiti mondo ampliati (pista Nord + viale Sud).
     buildPerimeterFences(scene, g);
     collisions.setWorldBounds(-180.0f, 180.0f, -144.0f, 74.0f);
 
-    // 7. Modelli 3D OBJ (4 Aerei A330 con 3 livree/compagnie diverse, Business Jet, Elicottero EC135).
-    //    - Gate A1 & Gate A3: Compagnia 1 (Airbus Blu Navy originale - 2 aerei stessa compagnia)
-    //    - Gate A2:           Compagnia 2 (Livrea Rosso Cremisi & Oro)
-    //    - Pista Decollo:     Compagnia 3 (Livrea Verde Smeraldo & Rosso, pronto al decollo sul lato Nord!)
-    struct PlaneStand {
-        const char* name;
-        glm::vec3 pos;
-        float rotY;
-        float span;
-        int liveryId;       // 0 = Blu originale, 1 = Rosso/Oro, 2 = Verde/Rosso
-        bool onRunway;      // true = escluso da auto-fit F5 ma comunque visitabile e collidibile!
-    };
+    // 7. Flotta Aerei A330 OBJ (4 istanze da 1 mesh GPU, 3 livree) + Business Jet + Elicottero EC135.
+    struct PlaneStand { const char* name; glm::vec3 pos; float rotY, span; int liveryId; bool onRunway; };
     const PlaneStand stands[4] = {
-        { "Aereo Gate A1 - Compagnia Blu (OBJ)",     glm::vec3(-34.0f, 0.0f,   -6.0f),  86.0f, 34.0f, 0, false },
-        { "Aereo Gate A2 - Compagnia Rossa (OBJ)",   glm::vec3(  0.0f, 0.0f,   -7.0f),  90.0f, 35.0f, 1, false },
-        { "Aereo Gate A3 - Compagnia Blu (OBJ)",     glm::vec3( 34.0f, 0.0f,   -6.0f),  94.0f, 34.0f, 0, false },
-        { "Aereo Pista Decollo - Compagnia Verde",   glm::vec3( 98.0f, 0.0f, -130.0f),   0.0f, 35.0f, 2, true  }
+        { "Aereo Gate A1 - Compagnia Blu (OBJ)",   { -34.0f, 0.0f,   -6.0f }, 86.0f, 34.0f, 0, false },
+        { "Aereo Gate A2 - Compagnia Rossa (OBJ)", {   0.0f, 0.0f,   -7.0f }, 90.0f, 35.0f, 1, false },
+        { "Aereo Gate A3 - Compagnia Blu (OBJ)",   {  34.0f, 0.0f,   -6.0f }, 94.0f, 34.0f, 0, false },
+        { "Aereo Pista Decollo - Compagnia Verde", {  98.0f, 0.0f, -130.0f },  0.0f, 35.0f, 2, true  }
     };
-
     auto redLiveryTex   = loadTextureSafe(textures, "models/aereo/livery_rossa.png");
     auto greenLiveryTex = loadTextureSafe(textures, "models/aereo/livery_verde.png");
+    std::vector<ObjPlacement> planeSpots;
+    for (const auto& s : stands)
+        planeSpots.push_back({ s.pos, s.rotY, s.span, false, s.onRunway, s.name });
+
+    const auto planeIds = spawnObjInstances(
+        scene, textures, findFirstExisting({"models/aereo/aereo.obj", "models/aereo.obj"}), "Aereo", planeSpots);
+    for (std::size_t i = 0; i < planeIds.size(); ++i) {
+        if (stands[i].liveryId == 1)
+            applyAirplaneLivery(scene.object(planeIds[i]), redLiveryTex, {0.55f, 0.05f, 0.08f}, true);
+        else if (stands[i].liveryId == 2)
+            applyAirplaneLivery(scene.object(planeIds[i]), greenLiveryTex, {0.04f, 0.34f, 0.16f}, true);
+        addAirlinerColliders(collisions, stands[i].pos, stands[i].rotY, stands[i].span, stands[i].name);
+    }
 
     constexpr std::size_t kInvalid = static_cast<std::size_t>(-1);
-    const std::string mainAirplanePath = findFirstExisting({
-        "models/aereo/aereo.obj",
-        "models/aereo.obj"
-    });
-
-    if (!mainAirplanePath.empty()) {
-        const std::size_t basePlaneId = loadObjSlotOnGround(
-            scene, textures, mainAirplanePath,
-            stands[0].pos, glm::vec3(0.0f, stands[0].rotY, 0.0f),
-            stands[0].span, stands[0].name);
-
-        if (basePlaneId != kInvalid) {
-            scene.object(basePlaneId).collidable = false;
-            addAirlinerColliders(collisions, stands[0].pos, stands[0].rotY, stands[0].span, stands[0].name);
-
-            // Riutilizzo della stessa geometria GPU per gli altri 3 aerei, applicando le 3 livree.
-            for (int i = 1; i < 4; ++i) {
-                const std::size_t copyId = scene.duplicateObject(basePlaneId);
-                Object& copyObj = scene.object(copyId);
-                copyObj.name = stands[i].name;
-                copyObj.collidable = false;
-                copyObj.excludeFromAutoFit = stands[i].onRunway;
-                placeObjectOnGround(scene, copyId, stands[i].pos,
-                                    glm::vec3(0.0f, stands[i].rotY, 0.0f),
-                                    stands[i].span * 0.5f);
-
-                if (stands[i].liveryId == 1) {
-                    applyAirplaneLivery(copyObj, redLiveryTex, glm::vec3(0.55f, 0.05f, 0.08f), true);
-                } else if (stands[i].liveryId == 2) {
-                    applyAirplaneLivery(copyObj, greenLiveryTex, glm::vec3(0.04f, 0.34f, 0.16f), true);
-                }
-
-                // Anche l'aereo in pista ha le sue hitbox sagomate perche' ora il player puo' raggiungerlo!
-                addAirlinerColliders(collisions, stands[i].pos, stands[i].rotY, stands[i].span, stands[i].name);
-            }
-        }
-    }
 
     // Slot 5: Business Jet dentro il Grande Hangar (muso di jet.obj su -X -> rotY = 180° punta Est/+X
     // verso il portellone aperto; centrato in (-74, -20) con ampio passaggio attorno a Vetrina e Banco).

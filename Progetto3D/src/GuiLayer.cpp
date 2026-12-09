@@ -145,6 +145,13 @@ bool GuiLayer::editTransform(Transform& t) {
 
 void GuiLayer::drawVisitAndRenderingTab(Renderer& renderer,
                                         const VisitHudState& hudState) {
+    const float fps = ImGui::GetIO().Framerate;
+    const float ms  = (fps > 0.001f) ? (1000.0f / fps) : 0.0f;
+    const ImVec4 fpsCol = (fps >= 50.0f) ? ImVec4(0.35f, 0.95f, 0.45f, 1.0f)
+                        : (fps >= 30.0f) ? ImVec4(1.00f, 0.85f, 0.30f, 1.0f)
+                                         : ImVec4(1.00f, 0.35f, 0.30f, 1.0f);
+    ImGui::TextColored(fpsCol, "Framerate: %.1f FPS  (%.2f ms/frame)", fps, ms);
+
     ImGui::SeparatorText("Modalita' applicazione");
     int modeIdx = visitMode_ ? 0 : 1;
     if (ImGui::RadioButton("Visita 1a Persona (Collisioni)", &modeIdx, 0))
@@ -488,7 +495,14 @@ void GuiLayer::drawHudOverlay(const Renderer& renderer,
                                hudState.fourViews ? "[4 Viste F5]" : "[Vista Singola]");
         }
 
-        ImGui::Text("Shading: %s (%s)  |  Speculare: %s",
+        const float fps = ImGui::GetIO().Framerate;
+        const float ms  = (fps > 0.001f) ? (1000.0f / fps) : 0.0f;
+        const ImVec4 fpsCol = (fps >= 50.0f) ? ImVec4(0.35f, 0.95f, 0.45f, 1.0f)
+                            : (fps >= 30.0f) ? ImVec4(1.00f, 0.85f, 0.30f, 1.0f)
+                                             : ImVec4(1.00f, 0.35f, 0.30f, 1.0f);
+        ImGui::TextColored(fpsCol, "FPS: %.1f  (%.1f ms)", fps, ms);
+        ImGui::SameLine();
+        ImGui::Text("  |  Shading: %s (%s)  |  Speculare: %s",
                     shadingModeName(renderer.globalShadingMode()),
                     renderer.useGlobalShading() ? "globale" : "per-oggetto",
                     specularModelName(renderer.specularModel()));
