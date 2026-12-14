@@ -7,7 +7,7 @@
 
 namespace {
 
-// Espande lo/hi con gli 8 vertici del bounding box locale trasformati da M.
+// Trasforma gli 8 vertici del bounding box locale in mondo e aggiorna l'AABB risultante
 bool expandBoundsFromPart(const Scene& scene, std::size_t objectIndex,
                           const Instance& part, glm::vec3& lo, glm::vec3& hi) {
     if (!part.visible) return false;
@@ -76,12 +76,12 @@ void CollisionSystem::rebuildFromScene(const Scene& scene) {
 bool CollisionSystem::intersectsCylinderAABB(const glm::vec3& cameraPos,
                                              const CameraCollider& collider,
                                              const AABB& box) {
-    // 1. Verifica sovrapposizione verticale del cilindro [piedi, testa].
+    // Overlap verticale del cilindro [piedi, testa] rispetto alla box
     const float cylMinY = cameraPos.y - collider.eyeHeight;
     const float cylMaxY = cameraPos.y + collider.headClearance;
     if (cylMaxY <= box.min.y || cylMinY >= box.max.y) return false;
 
-    // 2. Verifica intersezione cerchio-rettangolo sul piano orizzontale XZ.
+    // Distanza dal centro del cerchio al punto piu' vicino della box sul piano XZ
     const float closestX = std::clamp(cameraPos.x, box.min.x, box.max.x);
     const float closestZ = std::clamp(cameraPos.z, box.min.z, box.max.z);
     const float dx = cameraPos.x - closestX;
@@ -105,18 +105,17 @@ bool CollisionSystem::pushOutCylinderAABB(glm::vec3& cameraPos,
 
     if (dist2 >= r * r) return false;
 
-    // Piccolo epsilon per evitare che il contatto numerico risulti ancora in intersezione.
+    // Margine numerico minimo per evitare che dopo lo spostamento resti ancora in contatto
     const float eps = 1e-4f;
 
     if (dist2 > 1e-10f) {
-        // Il centro e' esterno all'AABB: spinta radiale lungo la direzione di minima penetrazione.
-        // Gestisce in modo continuo sia le facce che gli spigoli (angoli).
+        // Centro fuori dall'AABB: spinge fuori radialmente (copre sia pareti sia spigoli)
         const float dist = std::sqrt(dist2);
         const float push = (r - dist) + eps;
         cameraPos.x += (dx / dist) * push;
         cameraPos.z += (dz / dist) * push;
     } else {
-        // Caso limite: centro dentro l'AABB -> spinta verso il lato piu' vicino.
+        // Centro finito dentro l'AABB: spinge fuori dal lato con penetrazione minore
         const float penLeft   = cameraPos.x - box.min.x;
         const float penRight  = box.max.x - cameraPos.x;
         const float penBack   = cameraPos.z - box.min.z;
@@ -166,6 +165,7 @@ glm::vec3 CollisionSystem::resolveMovement(const glm::vec3& currentPos,
     bool collided = false;
     std::string hitLabel;
 
+    // Spezza spostamenti grandi in sub-step (<= 0.45 * r) per evitare il tunneling attraverso muri sottili
     glm::vec3 totalDelta = desiredPos - currentPos;
     const float horizDist = std::hypot(totalDelta.x, totalDelta.z);
     const float maxStep = std::max(0.15f, collider.radius * 0.45f);
@@ -177,7 +177,7 @@ glm::vec3 CollisionSystem::resolveMovement(const glm::vec3& currentPos,
     for (int s = 0; s < substeps; ++s) {
         const glm::vec3 beforeStep = pos;
 
-        // 1. Avanzamento separato sull'asse X + risoluzione collisioni (scorrimento fluido).
+        // Risolvo X e Z separatamente cosi' contro una parete il giocatore scivola invece di bloccarsi
         pos.x += stepDelta.x;
         for (int iter = 0; iter < 4; ++iter) {
             bool anyPush = false;
@@ -191,7 +191,6 @@ glm::vec3 CollisionSystem::resolveMovement(const glm::vec3& currentPos,
             if (!anyPush) break;
         }
 
-        // 2. Avanzamento separato sull'asse Z + risoluzione collisioni (gestione angoli).
         pos.z += stepDelta.z;
         pos.y += stepDelta.y;
         for (int iter = 0; iter < 4; ++iter) {
@@ -206,10 +205,9 @@ glm::vec3 CollisionSystem::resolveMovement(const glm::vec3& currentPos,
             if (!anyPush) break;
         }
 
-        // 3. Vincolo sul perimetro dell'aeroporto.
         clampToWorldBounds(pos, collider.radius, collided, hitLabel);
 
-        // 4. Controllo finale di non-penetrazione (es. incuneamento in un angolo stretto).
+        // Se in un angolo stretto resta comunque penetrazione, annulla questo sub-step
         std::string residualHit;
         if (intersectsAny(pos, collider, &residualHit)) {
             collided = true;

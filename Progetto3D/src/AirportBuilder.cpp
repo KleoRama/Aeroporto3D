@@ -16,7 +16,7 @@
 
 namespace {
 
-// Limite prudenziale per evitare blocchi/freeze in Debug su file OBJ enormi (> 50 MB).
+// Limite di sicurezza per evitare freeze in Debug con file OBJ troppo pesanti
 constexpr std::uintmax_t kMaxSafeObjBytes = 50ull * 1024ull * 1024ull;
 
 struct ObjPlacement {
@@ -25,10 +25,10 @@ struct ObjPlacement {
     float span = 1.0f;
     bool collidable = true;
     bool excludeFromAutoFit = false;
-    std::string customName; // se vuoto usa "<baseName> <indice> (OBJ)"
+    std::string customName; // se vuoto genera "<baseName> <indice> (OBJ)"
 };
 
-// Carica un modello OBJ UNA sola volta in GPU e lo replica su tutte le posizioni richieste.
+// Carica l'OBJ una sola volta in GPU e duplica solo i riferimenti tramite duplicateObject()
 std::vector<std::size_t> spawnObjInstances(Scene& scene, TextureLibrary& textures,
                                            const std::string& path,
                                            const std::string& baseName,
@@ -71,7 +71,7 @@ std::vector<std::size_t> spawnObjInstances(Scene& scene, TextureLibrary& texture
     return ids;
 }
 
-// Caricamento sicuro di una texture: non interrompe mai l'avvio se il file manca.
+// Restituisce nullptr se la texture manca, cosi' la scena usa il colore di fallback senza bloccarsi
 std::shared_ptr<Texture2D> loadTextureSafe(TextureLibrary& textures,
                                            const std::string& relativePath) {
     try {
@@ -114,7 +114,7 @@ void setupMaterial(Instance& part,
     part.hasOriginalProceduralMaterial = true;
 }
 
-// Aggiunge una parte a un Object usando centro + dimensioni totali (per il cubo di lato 2).
+// Il cubo di ShapeGenerator ha lato 2 (da -1 a +1), quindi la scala e' fullSize * 0.5
 Instance& addBoxPart(Scene& scene, std::size_t objectId, std::size_t cubeGeom,
                      const std::string& name,
                      const glm::vec3& center, const glm::vec3& fullSize,
@@ -133,7 +133,6 @@ Instance& addBoxPart(Scene& scene, std::size_t objectId, std::size_t cubeGeom,
     return part;
 }
 
-// Aggiunge una parte generica (cilindro/sfera/cono/toro/piramide) con TRS diretto.
 Instance& addShapePart(Scene& scene, std::size_t objectId, std::size_t geomId,
                        const std::string& name,
                        const glm::vec3& pos, const glm::vec3& rotDeg, const glm::vec3& scale,
@@ -151,7 +150,7 @@ Instance& addShapePart(Scene& scene, std::size_t objectId, std::size_t geomId,
     return part;
 }
 
-// Helper compatto per aggiungere parti sullo stesso Object senza ripetere scene, id e geometrie.
+// Wrapper locale per evitare di ripetere scene, objId e geometrie su ogni parte
 struct PartBuilder {
     Scene& scene;
     std::size_t objId;
@@ -167,7 +166,9 @@ struct PartBuilder {
                      const glm::vec3& fallbackDiff = glm::vec3(1.0f),
                      float spec = 0.22f, float shin = 24.0f, bool col = true,
                      const glm::vec3& rot = glm::vec3(0.0f)) const {
-        return addBoxPart(scene, objId, g.cube, name, pos, size, tex ? glm::vec3(1.0f) : fallbackDiff,
+        // Calcolo diff prima di std::move(tex): in MSVC gli argomenti possono essere valutati da destra a sinistra
+        const glm::vec3 diff = tex ? glm::vec3(1.0f) : fallbackDiff;
+        return addBoxPart(scene, objId, g.cube, name, pos, size, diff,
                           glm::vec3(spec), shin, std::move(tex), uv, col, rot);
     }
     Instance& tintedTexBox(const std::string& name, const glm::vec3& pos, const glm::vec3& size,
@@ -175,7 +176,8 @@ struct PartBuilder {
                            const glm::vec3& tint, const glm::vec3& fallbackDiff,
                            float spec = 0.22f, float shin = 24.0f, bool col = true,
                            const glm::vec3& rot = glm::vec3(0.0f)) const {
-        return addBoxPart(scene, objId, g.cube, name, pos, size, tex ? tint : fallbackDiff,
+        const glm::vec3 diff = tex ? tint : fallbackDiff;
+        return addBoxPart(scene, objId, g.cube, name, pos, size, diff,
                           glm::vec3(spec), shin, std::move(tex), uv, col, rot);
     }
     Instance& shape(std::size_t geom, const std::string& name, const glm::vec3& pos,
@@ -194,7 +196,7 @@ struct PartBuilder {
     }
 };
 
-// Calcola il minimo Y in coordinate mondo di tutte le parti visibili di un Object.
+// Ricava il minY in coordinate mondo trasformando gli 8 vertici del bounding box di ogni parte
 bool computeObjectWorldMinY(const Scene& scene, std::size_t objectId, float& outMinY) {
     if (objectId >= scene.objectCount()) return false;
     const Object& obj = scene.object(objectId);
@@ -221,7 +223,6 @@ bool computeObjectWorldMinY(const Scene& scene, std::size_t objectId, float& out
     return found;
 }
 
-// Aggiunge la segnaletica gialla e rossa per una piazzola di parcheggio aereo in scala reale.
 void addStandMarkings(const PartBuilder& b, const std::string& label, const glm::vec3& c, float w, float d) {
     const glm::vec3 yellow(0.95f, 0.76f, 0.12f), red(0.85f, 0.20f, 0.16f);
     const float y = 0.012f;
@@ -231,14 +232,12 @@ void addStandMarkings(const PartBuilder& b, const std::string& label, const glm:
     b.box(label + " Bordo Est",   {c.x + w * 0.5f, y, c.z}, {0.22f, 0.02f, d},        red,    0.12f, 16, false);
 }
 
-// =============================================================================
-// 1. SUOLO, GRANDE PIAZZALE APRON (184m x 124m), STAND 1:1, ELIPORTO E PISTA
-// =============================================================================
+// --- Suolo, piazzale apron, eliporto e circuito pista ---
 void buildGroundAndRunway(Scene& scene, const AirportGeometries& g,
                           std::shared_ptr<Texture2D> grassTex,
                           std::shared_ptr<Texture2D> apronTex,
                           std::shared_ptr<Texture2D> runwayTex) {
-    // Prato circostante ampio (escluso dall'auto-fit F5 per mantenere lo zoom sul complesso).
+    // excludeFromAutoFit su prato/piazzale/pista evita che F5 allontani troppo le viste ortografiche
     {
         const std::size_t id = scene.addObject("Prato Aeroportuale");
         Object& obj = scene.object(id);
@@ -248,7 +247,7 @@ void buildGroundAndRunway(Scene& scene, const AirportGeometries& g,
                 grassTex ? glm::vec3(1.0f) : glm::vec3(0.30f, 0.52f, 0.24f), 0.05f, 8, false, {}, grassTex, {76, 66}).selectable = false;
     }
 
-    // Grande Piazzale Apron asfaltato (184m x 124m: X in [-92, +92], Z in [-78, +46]).
+    // Piazzale Apron: X in [-92, +92], Z in [-78, +46]
     {
         const std::size_t id = scene.addObject("Piazzale Apron");
         Object& obj = scene.object(id);
@@ -265,12 +264,12 @@ void buildGroundAndRunway(Scene& scene, const AirportGeometries& g,
         b.box("Linea Guida Hangar",           {-50, 0.012f, -19},   {22, 0.02f, 0.36f},  yellow, 0.15f, 16, false);
         b.box("Linea Sicurezza Terminal",     {  0, 0.012f,  16.5f},{84, 0.02f, 0.32f},  whitePaint, 0.15f, 16, false);
 
-        // 3 Grandi Stand in scala reale davanti ai 3 Gate del Terminal (spaziatura 34m!).
+        // 3 stand aerei davanti ai Gate A1/A2/A3 (spaziatura 34m)
         addStandMarkings(b, "Stand Gate A1", {-34, 0, -6}, 30, 34);
         addStandMarkings(b, "Stand Gate A2", {  0, 0, -7}, 30, 34);
         addStandMarkings(b, "Stand Gate A3", { 34, 0, -6}, 30, 34);
 
-        // Piazzola Eliporto dedicata sul lato Est (X = +68, Z = -6) 24m x 24m con 'H' bianca.
+        // Eliporto Est (X = +68, Z = -6, 24x24m)
         const glm::vec3 hc(68.0f, 0.012f, -6.0f);
         b.box("Eliporto Bordo Nord",  hc + glm::vec3(  0, 0, -12),    {24.4f, 0.02f, 0.44f}, yellow, 0.15f, 16, false);
         b.box("Eliporto Bordo Sud",   hc + glm::vec3(  0, 0,  12),    {24.4f, 0.02f, 0.44f}, yellow, 0.15f, 16, false);
@@ -281,8 +280,7 @@ void buildGroundAndRunway(Scene& scene, const AirportGeometries& g,
         b.box("Eliporto H Traversa",  hc + glm::vec3( 0.0f, 0.002f, 0),{6.4f,  0.02f, 0.95f}, whitePaint, 0.15f, 16, false);
     }
 
-    // Circuito Pista a rettangolo smussato (anello simmetrico a larghezza uniforme 24m):
-    //   Lato Sud (Z=-90) rullaggio, Lato Nord (Z=-130) decollo, curve semicircolari a X=+-148.
+    // Circuito pista ad anello largo 24m: rullaggio Sud (Z=-90), decollo Nord (Z=-130), curve a X=+-148
     {
         const std::size_t id = scene.addObject("Pista Decollo");
         Object& obj = scene.object(id);
@@ -299,7 +297,7 @@ void buildGroundAndRunway(Scene& scene, const AirportGeometries& g,
                 apronTex ? glm::vec3(1.0f) : glm::vec3(0.24f, 0.25f, 0.27f), 0.14f, 18, false, {}, apronTex, {48, 4}).selectable = false;
         b.box("Linea Guida Corsia Sud", {0, 0.016f, kSouthZ}, {kHalfLen * 2, 0.02f, 0.42f}, taxiYellow, 0.15f, 16, false);
 
-        // Curve semicircolari lisce (12 segmenti da 15° per lato, larghezza uniforme 24m).
+        // Curve semicircolari da 12 segmenti (15 gradi ciascuno); y alternato di 0.8mm per evitare z-fighting
         constexpr int kSteps = 12;
         constexpr float kStepDeg = 180.0f / kSteps;
         for (int side = 0; side < 2; ++side) {
@@ -316,7 +314,7 @@ void buildGroundAndRunway(Scene& scene, const AirportGeometries& g,
             }
         }
 
-        // Segnaletica pista Nord (soglie, zone touchdown, luci bordo pista).
+        // Soglie, zone touchdown e luci bordo pista
         for (float tx : { -136.0f, 136.0f })
             for (int k = -3; k <= 3; ++k) if (k != 0)
                 b.box("Soglia Pista", {tx, 0.022f, kNorthZ + k * 2.9f}, {14.0f, 0.02f, 1.35f}, runwayWhite, 0.12f, 16, false);
@@ -331,9 +329,7 @@ void buildGroundAndRunway(Scene& scene, const AirportGeometries& g,
     }
 }
 
-// =============================================================================
-// 2. GRANDE TERMINAL PASSEGGERI (64m x 18m x 8.0m, 3 GATE + INGRESSO SUD)
-// =============================================================================
+// --- Terminal passeggeri (64x18x8m, 3 Gate a Nord e ingresso a Sud) ---
 void buildTerminal(Scene& scene, const AirportGeometries& g,
                    std::shared_ptr<Texture2D> floorTex,
                    std::shared_ptr<Texture2D> wallTex,
@@ -345,20 +341,20 @@ void buildTerminal(Scene& scene, const AirportGeometries& g,
                    std::shared_ptr<Texture2D> entranceSignTex) {
     const std::size_t id = scene.addObject("Terminal Passeggeri");
     Object& obj = scene.object(id);
+    // colliderPerPart = true: genera un AABB per ogni muro/colonna lasciando l'interno percorribile
     obj.collidable = true; obj.colliderPerPart = true;
     PartBuilder b{scene, id, g};
 
     const glm::vec3 darkSteel(0.22f, 0.27f, 0.34f), glassBlue(0.45f, 0.72f, 0.88f), signBlue(0.08f, 0.36f, 0.72f);
     const glm::vec3 wallFb(0.86f, 0.87f, 0.89f);
 
-    // Pavimento, parete Sud aperta al centro (Ingresso Principale), pareti Ovest/Est.
     b.texBox("Pavimento Terminal", {0, 0.025f, 33}, {64, 0.05f, 18}, floorTex, {16, 5}, {0.80f, 0.82f, 0.85f}, 0.35f, 48, false);
     b.texBox("Parete Sud Ovest",   {-17.6f, 4, 42}, {28.8f, 8, 0.55f}, wallTex, {5.4f, 2.5f}, wallFb, 0.20f, 20, true);
     b.texBox("Parete Sud Est",     { 17.6f, 4, 42}, {28.8f, 8, 0.55f}, wallTex, {5.4f, 2.5f}, wallFb, 0.20f, 20, true);
     for (float sx : { -17.6f, 17.6f })
         b.box("Vetrata Facciata Sud", {sx, 4.3f, 42.32f}, {22.0f, 3.6f, 0.08f}, glassBlue, 0.95f, 128, false);
 
-    // Portale Ingresso Principale + ante scorrevoli + Pensilina Sud con 4 colonne, LED e Insegna.
+    // Ingresso principale Sud (varco centrale X in [-3.2, +3.2]) + pensilina esterna
     b.box("Architrave Ingresso Principale", { 0.0f, 6.2f, 42}, {6.6f, 3.6f, 0.68f}, darkSteel, 0.55f, 64, false);
     b.box("Stipite Sx Ingresso Principale", {-3.2f, 2.2f, 42}, {0.28f, 4.4f, 0.72f}, darkSteel, 0.65f, 72, true);
     b.box("Stipite Dx Ingresso Principale", { 3.2f, 2.2f, 42}, {0.28f, 4.4f, 0.72f}, darkSteel, 0.65f, 72, true);
@@ -375,7 +371,7 @@ void buildTerminal(Scene& scene, const AirportGeometries& g,
     b.texBox("Parete Ovest", {-32, 4, 33}, {0.55f, 8, 18}, westWallTex, {7.0f, 3.0f}, {0.68f, 0.52f, 0.36f}, 0.18f, 20, true);
     b.texBox("Parete Est",   { 32, 4, 33}, {0.55f, 8, 18}, wallTex,     {4.5f, 2.5f}, wallFb,                 0.20f, 20, true);
 
-    // Parete Nord lato Piazzale (Z = +24) con 3 ampi Gate aperti (A1=-22, A2=0, A3=+22).
+    // Parete Nord lato piazzale (Z = +24) divisa in 4 tratti attorno ai 3 Gate (A1=-22, A2=0, A3=+22)
     struct WallSeg { const char* name; float xMin, xMax; };
     const WallSeg northSegments[] = {
         { "Parete Nord Estrema Ovest", -32.0f, -25.2f }, { "Parete Nord Tra A1 e A2", -18.8f, -3.2f },
@@ -398,7 +394,6 @@ void buildTerminal(Scene& scene, const AirportGeometries& g,
         b.texBox("Soglia " + s,       {gx, 0.035f, 24}, {6.1f, 0.03f, 0.70f}, hazardTex, {6, 0.6f}, {0.95f, 0.76f, 0.12f}, 0.15f, 16, false);
     }
 
-    // 8 Colonne portanti interne + 2 Tabelloni Partenze + Tetto/Pensilina + Travi/Plafoniere + Tappeto guida.
     const glm::vec2 colPos[8] = { {-22,31}, {-11,31}, {11,31}, {22,31}, {-16.5f,37.5f}, {-5.5f,37.5f}, {5.5f,37.5f}, {16.5f,37.5f} };
     for (int c = 0; c < 8; ++c)
         b.shape(g.cylinder, "Colonna Terminal " + std::to_string(c + 1), {colPos[c].x, 4, colPos[c].y}, {0.50f, 4, 0.50f},
@@ -407,7 +402,7 @@ void buildTerminal(Scene& scene, const AirportGeometries& g,
     const float boardX[2] = { -11.0f, 11.0f };
     for (int i = 0; i < 2; ++i) {
         b.box("Cornice Tabellone Voli " + std::to_string(i + 1), {boardX[i], 3.45f, 24.34f}, {5.6f, 2.7f, 0.12f}, darkSteel, 0.50f, 48, false);
-        b.texBox("Display Partenze " + std::to_string(i + 1),    {boardX[i], 3.45f, 24.42f}, {5.3f, 2.45f, 0.04f}, departuresTex, {1, 1}, {0.10f, 0.20f, 0.40f}, 0.35f, 64, false);
+        b.texBox("Display Partenze " + std::to_string(i + 1),    {boardX[i], 3.45f, 24.42f}, {5.3f, 2.45f, 0.04f}, departuresTex, {1, 1}, {0.10f, 0.20f, 0.40f}, 0.35f, 64, false).material.lighting = false;
     }
 
     b.box("Tetto e Pensilina Terminal", {0, 8.25f, 31.8f},  {66.5f, 0.55f, 22.0f}, {0.30f, 0.35f, 0.42f}, 0.35f, 32, false);
@@ -422,9 +417,7 @@ void buildTerminal(Scene& scene, const AirportGeometries& g,
     scene.centerObjectPivot(id);
 }
 
-// =============================================================================
-// 2b. ARREDI INTERNI TERMINAL (BANCHI GATE, VARCHI SICUREZZA, CAFFE', VALIGIE)
-// =============================================================================
+// --- Arredi interni Terminal (oggetti composti) ---
 void buildGateDesk(Scene& scene, const AirportGeometries& g,
                    std::shared_ptr<Texture2D> marbleTex,
                    const std::string& name, const glm::vec3& worldPos) {
@@ -454,7 +447,7 @@ void buildSecurityGate(Scene& scene, const AirportGeometries& g,
                        const std::string& name, const glm::vec3& worldPos) {
     const std::size_t id = scene.addObject(name);
     Object& obj = scene.object(id);
-    obj.collidable = true; obj.colliderPerPart = true; // Montanti e scanner collidibili; arco percorribile!
+    obj.collidable = true; obj.colliderPerPart = true; // montanti e scanner collidibili; arco superiore libero
     PartBuilder b{scene, id, g};
 
     const glm::vec3 archGrey(0.78f, 0.81f, 0.85f), darkSteel(0.20f, 0.24f, 0.30f);
@@ -487,11 +480,11 @@ void buildAirportCafe(Scene& scene, const AirportGeometries& g,
     b.texBox("Piano Marmo Caffe'",   {0, 1.14f, 0.05f}, {5.6f, 0.09f, 1.32f}, marbleTex, {3.5f, 1}, marbleFb, 0.80f, 96);
     b.box("Vetrina Pasticceria",     {-1.35f, 1.52f,  0.08f}, {1.8f, 0.68f, 0.78f}, {0.68f, 0.88f, 0.96f}, 1.0f, 140);
     b.box("Macchina Caffe' Cromata", { 1.35f, 1.48f, -0.10f}, {0.95f, 0.62f, 0.55f}, chrome, 1.0f, 128);
-    // Retro-bancone e lavagna menu fissati a filo sulla parete Ovest (zero fluttuazione).
+    // Retro-bancone e menu appoggiati alla parete Ovest (local Z = -2.47 corrisponde a X = -31.7)
     b.texBox("Mobile Retro-Bar",     {0, 0.48f, -2.18f}, {5.2f, 0.96f, 0.64f}, woodTex,   {3.0f, 1},    woodFb,   0.22f, 22);
     b.texBox("Piano Retro-Bar",      {0, 0.99f, -2.16f}, {5.3f, 0.07f, 0.70f}, marbleTex, {3.2f, 0.8f}, marbleFb, 0.75f, 88);
     b.box("Cornice Menu Caffe'",     {0, 2.70f, -2.47f}, {4.05f, 2.28f, 0.08f}, darkSteel, 0.45f, 48);
-    b.texBox("Display Menu Caffe'",  {0, 2.70f, -2.41f}, {3.84f, 2.16f, 0.04f}, cafeMenuTex, {1, 1}, darkSteel, 0.25f, 32);
+    b.texBox("Display Menu Caffe'",  {0, 2.70f, -2.41f}, {3.84f, 2.16f, 0.04f}, cafeMenuTex, {1, 1}, darkSteel, 0.25f, 32).material.lighting = false;
     for (int s = -1; s <= 1; ++s) {
         const float sx = s * 1.55f;
         b.shape(g.cylinder, "Base Sgabello",   {sx, 0.03f, 1.12f}, {0.22f, 0.03f, 0.22f}, chrome, 0.90f, 110);
@@ -518,9 +511,7 @@ void buildLuggageCluster(Scene& scene, const AirportGeometries& g,
     scene.centerObjectPivot(id);
 }
 
-// =============================================================================
-// 3. OGGETTO COMPOSTO: BANCO CHECK-IN (TRASFORMAZIONE COMUNE + MATERIALI DIVERSI)
-// =============================================================================
+// Banco check-in (oggetto composto: tutte le parti condividono il pivot dell'Object)
 void buildCheckInDesk(Scene& scene, const AirportGeometries& g,
                       std::shared_ptr<Texture2D> hazardTex,
                       std::shared_ptr<Texture2D> marbleTex,
@@ -541,9 +532,6 @@ void buildCheckInDesk(Scene& scene, const AirportGeometries& g,
     scene.centerObjectPivot(id);
 }
 
-// =============================================================================
-// 4. OGGETTO COMPOSTO: PANCHINA ATTESA TERMINAL
-// =============================================================================
 void buildWaitingBench(Scene& scene, const AirportGeometries& g,
                        std::shared_ptr<Texture2D> fabricTex,
                        const std::string& name, const glm::vec3& worldPos, float rotY) {
@@ -566,9 +554,7 @@ void buildWaitingBench(Scene& scene, const AirportGeometries& g,
     scene.centerObjectPivot(id);
 }
 
-// =============================================================================
-// 5. GRANDE HANGAR AERONAUTICO APERTO (OVEST: X in [-88, -56], Z in [-32, -2])
-// =============================================================================
+// --- Hangar aperto (X in [-88, -56], Z in [-32, -2]) e attrezzature interne ---
 void buildHangar(Scene& scene, const AirportGeometries& g,
                  std::shared_ptr<Texture2D> hangarFloorTex,
                  std::shared_ptr<Texture2D> corrugatedTex,
@@ -584,7 +570,7 @@ void buildHangar(Scene& scene, const AirportGeometries& g,
     b.texBox("Parete Nord Hangar",       {-72, 6.25f,  -32}, {32.5f, 12.5f, 0.55f}, corrugatedTex, {8, 3}, wallFb, 0.45f, 42, true);
     b.texBox("Parete Sud Hangar",        {-72, 6.25f,   -2}, {32.5f, 12.5f, 0.55f}, corrugatedTex, {8, 3}, wallFb, 0.45f, 42, true);
 
-    // Portelloni scorrevoli a Est (varco centrale aperto di 20m) + fasce sicurezza giallo/nere.
+    // Portelloni a Est con varco aperto di 20m (Z in [-27, -7])
     for (float pz : { -29.5f, -4.5f }) {
         const std::string side = (pz < -17.0f) ? "Nord" : "Sud";
         b.tintedTexBox("Portellone " + side + " Hangar",      {-56, 5.1f, pz},    {0.50f, 10.2f, 5.0f}, corrugatedTex, {1.8f, 2.5f}, doorBlue, doorBlue, 0.55f, 56, true);
@@ -603,9 +589,6 @@ void buildHangar(Scene& scene, const AirportGeometries& g,
     scene.centerObjectPivot(id);
 }
 
-// =============================================================================
-// 5b. ATTREZZATURE INTERNE HANGAR (SCAFFALI, GENERATORE GPU)
-// =============================================================================
 void buildIndustrialRack(Scene& scene, const AirportGeometries& g,
                          std::shared_ptr<Texture2D> woodTex,
                          const std::string& name, const glm::vec3& worldPos, float rotY) {
@@ -655,9 +638,7 @@ void buildGroundPowerUnit(Scene& scene, const AirportGeometries& g,
     scene.centerObjectPivot(id);
 }
 
-// =============================================================================
-// 6. VETRINA SPECULARE NELL'HANGAR (CONFRONTO FLAT/GOURAUD/PHONG & BLINN-PHONG)
-// =============================================================================
+// Vetrina nell'hangar con sfera e tori lucidi per confrontare Flat/Gouraud/Phong e Phong/Blinn-Phong
 void buildSpecularShowcase(Scene& scene, const AirportGeometries& g,
                            std::shared_ptr<Texture2D> hazardTex, const glm::vec3& worldPos) {
     const std::size_t id = scene.addObject("Vetrina Turbina Speculare");
@@ -676,9 +657,6 @@ void buildSpecularShowcase(Scene& scene, const AirportGeometries& g,
     scene.centerObjectPivot(id);
 }
 
-// =============================================================================
-// 7. BANCO MANUTENZIONE HANGAR (OGGETTO COMPOSTO)
-// =============================================================================
 void buildMaintenanceBench(Scene& scene, const AirportGeometries& g,
                            std::shared_ptr<Texture2D> woodTex, const glm::vec3& worldPos) {
     const std::size_t id = scene.addObject("Banco Manutenzione");
@@ -697,30 +675,28 @@ void buildMaintenanceBench(Scene& scene, const AirportGeometries& g,
     scene.centerObjectPivot(id);
 }
 
-// =============================================================================
-// 8. NUOVA TORRE DI CONTROLLO ATC ARCHITETTONICA (~33m) + RADAR ROTANTE
-// =============================================================================
+// --- Torre di controllo ATC (~33m) e radar rotante ---
 void buildControlTower(Scene& scene, const AirportGeometries& g,
                        std::shared_ptr<Texture2D> wallTex,
                        std::shared_ptr<Texture2D> corrugatedTex,
                        const glm::vec3& worldPos) {
     const std::size_t id = scene.addObject("Torre di Controllo ATC");
     Object& obj = scene.object(id);
-    obj.collidable = true; obj.colliderPerPart = true; // Solo il basamento a terra blocca la camminata!
+    obj.collidable = true; obj.colliderPerPart = true; // solo il basamento a terra blocca la camminata
     PartBuilder b{scene, id, g};
 
     const glm::vec3 concrete(0.88f, 0.90f, 0.93f), darkSteel(0.18f, 0.22f, 0.28f);
     const glm::vec3 midSteel(0.34f, 0.40f, 0.48f), accentBlue(0.08f, 0.36f, 0.72f);
     const glm::vec3 glassCab(0.12f, 0.34f, 0.56f), beaconRed(0.95f, 0.14f, 0.12f);
 
-    // A. Basamento tecnico a 2 livelli + ingresso vetrato lato Piazzale (-X).
+    // Basamento a 2 livelli con ingresso lato piazzale (-X)
     b.texBox("Basamento Inferiore ATC", {0, 1.8f, 0},  {11.0f, 3.6f, 11.0f}, wallTex, {3.5f, 1.2f}, concrete, 0.22f, 24, true);
     b.box("Fascia Blu Basamento",       {0, 3.65f, 0}, {11.3f, 0.35f, 11.3f}, accentBlue, 0.65f, 72, false);
     b.box("Ingresso Vetrato ATC",       {-5.55f, 1.45f, 0}, {0.12f, 2.7f, 4.4f}, glassCab, 0.95f, 128, false);
     b.box("Pensilina Ingresso ATC",     {-6.45f, 3.05f, 0}, {2.2f, 0.22f, 5.2f}, darkSteel, 0.70f, 72, false);
     b.tintedTexBox("Podio Tecnico ATC", {0, 5.1f, 0}, {7.6f, 2.6f, 7.6f}, corrugatedTex, {3, 1}, {0.84f, 0.88f, 0.92f}, midSteel, 0.45f, 48, false);
 
-    // B. Fusto con 4 costolature, ascensore panoramico vetrato e anelli strutturali.
+    // Fusto centrale, costolature e vano ascensore
     b.texBox("Fusto Centrale ATC", {0, 14.4f, 0}, {4.2f, 16.2f, 4.2f}, wallTex, {1.6f, 5.5f}, concrete, 0.28f, 28, false);
     for (int sx : {-1, 1})
         for (int sz : {-1, 1})
@@ -729,7 +705,7 @@ void buildControlTower(Scene& scene, const AirportGeometries& g,
     for (float ry : { 9.5f, 14.5f, 19.5f })
         b.box("Anello Strutturale Fusto", {0, ry, 0}, {4.9f, 0.35f, 4.9f}, midSteel, 0.65f, 64, false);
 
-    // C. Collo, ballatoio, 4 puntoni diagonali e ringhiera perimetrale.
+    // Ballatoio, 4 puntoni diagonali e ringhiera
     b.shape(g.cylinder, "Collo Inferiore Cabina", {0, 22.8f,  0}, {3.6f, 0.65f, 3.6f}, midSteel, 0.65f, 64, false);
     b.shape(g.cylinder, "Piattaforma Ballatoio",  {0, 23.75f, 0}, {5.6f, 0.42f, 5.6f}, darkSteel, 0.75f, 80, false);
     for (float deg : { 0.0f, 90.0f, 180.0f, 270.0f }) {
@@ -743,7 +719,7 @@ void buildControlTower(Scene& scene, const AirportGeometries& g,
         b.shape(g.cylinder, "Montante Ringhiera", {std::cos(a) * 5.42f, 24.55f, std::sin(a) * 5.42f}, {0.06f, 0.55f, 0.06f}, darkSteel, 0.70f, 64, false);
     }
 
-    // D. Cabina panoramica 360° + 8 montanti + tetto doppio + radome + antenna con faro rosso.
+    // Cabina vetrata, tetto, radome e antenna
     b.shape(g.cylinder, "Console Interna ATC",    {0, 24.85f, 0}, {3.1f, 0.65f, 3.1f}, {0.22f, 0.25f, 0.30f}, 0.45f, 32, false);
     b.shape(g.cylinder, "Vetrata Panoramica ATC", {0, 26.05f, 0}, {4.35f, 1.95f, 4.35f}, glassCab, 1.0f, 140, false);
     for (int m = 0; m < 8; ++m) {
@@ -759,7 +735,7 @@ void buildControlTower(Scene& scene, const AirportGeometries& g,
     obj.setTRS(worldPos);
     scene.centerObjectPivot(id);
 
-    // F. Oggetto separato per l'antenna radar rotante centrata sul tetto.
+    // Radar come Object separato cosi' updateAnimations() lo ruota sul proprio pivot
     const std::size_t radarId = scene.addObject("Radar Torre ATC");
     Object& radarObj = scene.object(radarId);
     radarObj.collidable = false;
@@ -771,10 +747,8 @@ void buildControlTower(Scene& scene, const AirportGeometries& g,
     radarObj.setTRS(worldPos + glm::vec3(0.0f, 29.0f, 0.0f));
 }
 
-// =============================================================================
-// 8b. PAESAGGIO ESTERNO (COLLINE, BOSCHETTI ALBERI, STRADA ACCESSO, SERBATOI)
-//     Tutti esclusi dall'auto-fit F5 per mantenere lo zoom Editor sull'aeroporto.
-// =============================================================================
+// --- Paesaggio esterno (montagne, alberi, viale Sud, deposito carburante) ---
+// Esclusi da auto-fit F5 per tenere lo zoom delle 4 viste sul complesso aeroportuale.
 void buildOuterLandscape(Scene& scene, TextureLibrary& textures,
                          CollisionSystem& collisions,
                          const AirportGeometries& g,
@@ -784,7 +758,7 @@ void buildOuterLandscape(Scene& scene, TextureLibrary& textures,
                          std::shared_ptr<Texture2D> pavingTex,
                          std::shared_ptr<Texture2D> corrugatedTex,
                          std::shared_ptr<Texture2D> hangarFlrTex) {
-    // 1. Anello montuoso continuo a 360° (28 montagne OBJ caricate 1 volta in GPU e duplicate).
+    // Anello di 28 montagne OBJ attorno all'orizzonte
     {
         const std::vector<ObjPlacement> mountains = {
             // Nord (9)
@@ -812,7 +786,7 @@ void buildOuterLandscape(Scene& scene, TextureLibrary& textures,
         spawnObjInstances(scene, textures, mountainPath, "Montagna Orizzonte", mountains);
     }
 
-    // 2. Boschetti e filari di alberi 3D OBJ (3 specie, caricate 1 volta per specie + hitbox tronco).
+    // 69 alberi OBJ (3 specie); collider statico solo sul tronco per non bloccare sotto la chioma
     {
         struct TreeSpec { float x, z, scale; int sp; }; // 0=Oak, 1=Apple, 2=Pine
         const TreeSpec trees[] = {
@@ -866,7 +840,7 @@ void buildOuterLandscape(Scene& scene, TextureLibrary& textures,
         }
     }
 
-    // 3. Strada di accesso abbellita, Piazzale Pedonale, Drop-Off, Lampioni, Aiuole e Totem (Sud).
+    // Piazzale pedonale d'ingresso, corsia Drop-Off e viale di accesso Sud (Z in [42, 71])
     {
         const std::size_t id = scene.addObject("Viale e Piazzale Ingresso Aeroporto");
         Object& obj = scene.object(id);
@@ -875,7 +849,6 @@ void buildOuterLandscape(Scene& scene, TextureLibrary& textures,
 
         const glm::vec3 lineWhite(0.95f, 0.96f, 0.97f), curbGrey(0.76f, 0.78f, 0.80f), poleSteel(0.24f, 0.28f, 0.34f);
 
-        // Piazzale pedonale in granito + corsia Drop-Off + carreggiata principale + segnaletica + marciapiedi.
         b.texBox("Piazzale Pedonale Ingresso", {0, 0.035f, 46.25f}, {60, 0.07f, 8.5f}, pavingTex, {18, 2.8f}, curbGrey, 0.18f, 18, false);
         b.box("Cordolo Piazzale Ingresso",     {0, 0.06f,  50.55f}, {60.2f, 0.12f, 0.24f}, curbGrey, 0.16f, 16, false);
         b.tintedTexBox("Corsia Drop-Off Aeroporto", {0, 0.016f, 53.05f}, {58, 0.03f, 5.2f}, apronTex, {12, 1.2f}, {0.86f, 0.88f, 0.90f}, {0.20f, 0.21f, 0.23f}, 0.10f, 14, false);
@@ -894,7 +867,6 @@ void buildOuterLandscape(Scene& scene, TextureLibrary& textures,
         b.texBox("Marciapiede Nord Ovest Strada", {-94.5f, 0.045f, 54.3f}, {131, 0.09f, 2.4f}, pavingTex, {34, 1}, curbGrey, 0.16f, 16, false);
         b.texBox("Marciapiede Nord Est Strada",   { 94.5f, 0.045f, 54.3f}, {131, 0.09f, 2.4f}, pavingTex, {34, 1}, curbGrey, 0.16f, 16, false);
 
-        // Lampioni stradali moderni, dissuasori, aiuole architettoniche e totem stradale.
         auto addStreetLamp = [&](float lx, float lz, float dirZ) {
             b.shape(g.cylinder, "Palo Lampione Viale", {lx, 3.4f, lz}, {0.11f, 3.4f, 0.11f}, poleSteel, 0.70f, 64, true);
             b.box("Braccio Lampione Viale", {lx, 6.75f, lz + dirZ * 1.1f}, {0.14f, 0.12f, 2.2f}, poleSteel, 0.65f, 64, false);
@@ -914,7 +886,7 @@ void buildOuterLandscape(Scene& scene, TextureLibrary& textures,
         b.lamp("Fascia Luminosa Totem",   {22.5f, 4.55f, 49.66f}, {1.30f, 0.55f, 0.04f}, {0.98f, 0.86f, 0.34f});
     }
 
-    // 3b. Navetta Aeroporto e Taxi parcheggiati nella corsia Drop-Off.
+    // Navetta e taxi parcheggiati nella corsia Drop-Off
     {
         const std::size_t busId = scene.addObject("Navetta Aeroporto");
         Object& bus = scene.object(busId);
@@ -943,7 +915,7 @@ void buildOuterLandscape(Scene& scene, TextureLibrary& textures,
         scene.centerObjectPivot(taxiId);
     }
 
-    // 4. Deposito Carburante Avio (3 Serbatoi 3D OBJ + Stazione Pompe migliorata + platea).
+    // Deposito carburante Ovest: stazione pompe + 3 serbatoi OBJ
     {
         const std::size_t id = scene.addObject("Stazione Pompe Carburante");
         Object& obj = scene.object(id);
@@ -977,7 +949,6 @@ void buildOuterLandscape(Scene& scene, TextureLibrary& textures,
         b.texBox("Fascia Sicurezza Deposito", {px, 0.72f, pz + 3.60f}, {11.4f, 0.45f, 0.06f}, hazardTex, {8, 0.5f}, {0.95f, 0.76f, 0.12f}, 0.15f, 16, false);
         b.box("Cassetta Antincendio Pompe",   {px + 5.86f, 1.65f, pz + 2.15f}, {0.22f, 0.85f, 0.65f}, {0.84f, 0.14f, 0.14f}, 0.75f, 64, false);
 
-        // 3 Istanze del modello 3D OBJ Serbatoio Carburante (caricato 1 volta + hitbox attiva).
         spawnObjInstances(scene, textures, "models/serbatoio/serbatoio.obj", "Serbatoio Carburante", {
             { { -133.5f, 0.14f, -63.5f }, 90.0f, 14.5f, true, true },
             { { -122.5f, 0.14f, -63.5f }, 90.0f, 14.5f, true, true },
@@ -986,8 +957,7 @@ void buildOuterLandscape(Scene& scene, TextureLibrary& textures,
     }
 }
 
-// Applica una texture livrea personalizzata (e il colore accento sui motori/winglets Material.038)
-// a una copia dell'Airbus A330-300 senza duplicare alcuna geometria GPU.
+// Cambia la texture livrea su una copia dell'A330 (Material.038 = motori/winglets)
 void applyAirplaneLivery(Object& obj,
                          std::shared_ptr<Texture2D> liveryTex,
                          const glm::vec3& accentColor,
@@ -1004,9 +974,7 @@ void applyAirplaneLivery(Object& obj,
     }
 }
 
-// =============================================================================
-// 9. TORRI FARO, MANICA A VENTO, BANDIERA, CARRELLI BAGAGLI, RECINZIONI, CONI
-// =============================================================================
+// --- Arredi piazzale e recinzioni ---
 void buildFloodlightTower(Scene& scene, const AirportGeometries& g,
                           const std::string& name, const glm::vec3& worldPos, float rotY) {
     const std::size_t id = scene.addObject(name);
@@ -1112,10 +1080,8 @@ void buildSafetyCones(Scene& scene, const AirportGeometries& g) {
         b.shape(g.cone, "Cono " + std::to_string(i + 1), pos[i] + glm::vec3(0, 0.42f, 0), {0.26f, 0.42f, 0.26f}, {0.98f, 0.36f, 0.05f}, 0.40f, 32, false);
 }
 
-// =============================================================================
-// 10. COLLIDER AABB COMPORDATI ALLA FORMA REALE DEI VELIVOLI (FUSOLIERA / MOTORI)
-//     Evita un unico mega-box rettangolare pieno d'aria vuota sotto ali e rotore!
-// =============================================================================
+// --- Collider statici sagomati per gli aerei ---
+// Sostituiscono l'unico AABB dell'Object intero cosi' si puo' passare sotto ali alte e rotore.
 void addGroundBoxCollider(CollisionSystem& collisions,
                           const glm::vec3& baseCenter,
                           const glm::vec3& fullSize,
@@ -1127,14 +1093,13 @@ void addGroundBoxCollider(CollisionSystem& collisions,
         label);
 }
 
-// Registra i volumi AABB aderenti alla fusoliera e ai due motori di un aereo di linea.
-// Le ali alte (> 2.2m) restano percorribili sotto senza blocchi invisibili.
+// Aggiunge AABB separati per fusoliera e gondole motori (le ali > 2.2m restano percorribili sotto)
 void addAirlinerColliders(CollisionSystem& collisions,
                           const glm::vec3& pos,
                           float rotYDeg,
                           float length,
                           const std::string& name) {
-    // aereo.obj ha il muso lungo -X: ruotato di rotY -> forward = (-cos, 0, sin), right = (sin, 0, cos).
+    // In aereo.obj il muso punta su -X: dopo rotY, forward = (-cos, 0, sin), right = (sin, 0, cos)
     const float rad = glm::radians(rotYDeg);
     const glm::vec3 forward(-std::cos(rad), 0.0f, std::sin(rad));
     const glm::vec3 right(std::sin(rad), 0.0f, std::cos(rad));
@@ -1142,7 +1107,7 @@ void addAirlinerColliders(CollisionSystem& collisions,
 
     const float fuseLen = length * 0.92f;
     const float fuseWid = length * 0.125f;
-    // Posizione esatta delle gondole motori misurata su aereo.obj: +10.5% verso il muso, +-14.2% laterale.
+    // Offset gondole motori misurati dai vertici di aereo.obj: +10.5% in avanti, +-14.2% laterale
     const float engFwd = length * 0.105f;
     const float engLat = length * 0.142f;
     const glm::vec3 engLeft  = pos + forward * engFwd - right * engLat;
@@ -1157,13 +1122,6 @@ void addAirlinerColliders(CollisionSystem& collisions,
         addGroundBoxCollider(collisions, engLeft,  glm::vec3(4.8f, 2.8f, 2.6f), name + " (Motore Sx)");
         addGroundBoxCollider(collisions, engRight, glm::vec3(4.8f, 2.8f, 2.6f), name + " (Motore Dx)");
     }
-}
-
-std::string findFirstExisting(const std::initializer_list<const char*>& candidates) {
-    for (const char* path : candidates) {
-        if (std::filesystem::exists(path)) return std::string(path);
-    }
-    return {};
 }
 
 } // namespace
@@ -1244,23 +1202,21 @@ void AirportBuilder::build(Scene& scene,
     auto pavingTex       = loadTextureSafe(textures, "textures/paving_plaza.png");
     auto flagTex         = loadTextureSafe(textures, "textures/bandiera_italiana.jpg");
 
-    // 1. Terreno, grande piazzale apron (184x124m), stand in scala reale, eliporto e pista.
+    // Suolo, piazzale, eliporto e pista
     buildGroundAndRunway(scene, g, grassTex, apronTex, runwayTex);
 
-    // 2. Grande Terminal Passeggeri (64m x 18m x 8m, 3 Gate + Ingresso Sud) e arredi interni collidibili.
+    // Terminal passeggeri e arredi interni
     buildTerminal(scene, g, termFloorTex, termWallTex, westWallTex, hazardTex, departuresTex,
                   carpetTex, marbleTex, entranceSignTex);
     const float checkInX[4] = { -25.0f, -18.5f, -12.0f, -5.5f };
     for (int i = 0; i < 4; ++i)
         buildCheckInDesk(scene, g, hazardTex, marbleTex, "Banco Check-in " + std::to_string(i + 1), { checkInX[i], 0.0f, 39.8f });
 
-    // Zone attesa passeggeri sul lato Est del Terminal (2 file x 3 panchine, distanziate dalle colonne).
     int benchIdx = 0;
     for (float bz : { 34.2f, 29.0f })
         for (float bx : { 11.0f, 17.5f, 24.0f })
             buildWaitingBench(scene, g, carpetTex, "Panchina Attesa " + std::to_string(++benchIdx), { bx, 0.0f, bz }, 180.0f);
 
-    // Banchi Gate, Varchi Sicurezza percorribili, Caffe', 5 Piante OBJ e Valigie.
     const std::pair<const char*, float> gateDesks[3] = { {"Banco Gate A1", -17.2f}, {"Banco Gate A2", -4.8f}, {"Banco Gate A3", 17.2f} };
     for (const auto& gd : gateDesks)
         buildGateDesk(scene, g, marbleTex, gd.first, { gd.second, 0.0f, 25.8f });
@@ -1283,7 +1239,7 @@ void AirportBuilder::build(Scene& scene,
     buildLuggageCluster(scene, g, "Valigie Check-in 2", { -13.8f, 0.0f, 36.2f }, -25.0f);
     buildLuggageCluster(scene, g, "Valigie Attesa",     {  14.2f, 0.0f, 31.6f },  40.0f);
 
-    // 3. Grande Hangar Aeronautico (Ovest), Vetrina Speculare, Banco, Scaffali, GPU e Cassette OBJ.
+    // Hangar e attrezzature interne
     buildHangar(scene, g, hangarFlrTex, corrugatedTex, hazardTex);
     buildSpecularShowcase(scene, g, hazardTex, { -61.5f, 0.0f, -7.0f });
     buildMaintenanceBench(scene, g, woodTex,   { -82.0f, 0.0f, -5.5f });
@@ -1291,18 +1247,18 @@ void AirportBuilder::build(Scene& scene,
     buildIndustrialRack(scene, g, woodTex, "Scaffale Ricambi Nord",  { -64.5f, 0.0f, -30.5f },  0.0f);
     buildGroundPowerUnit(scene, g, hazardTex,  { -72.0f, 0.0f, -6.2f }, 15.0f);
 
-    spawnObjInstances(scene, textures, findFirstExisting({"models/CassettaAttrezzi/cassetta.obj", "models/cassetta/cassetta.obj"}),
+    spawnObjInstances(scene, textures, "models/CassettaAttrezzi/cassetta.obj",
                       "Cassetta Attrezzi", {
         { { -81.2f, 1.02f,  -5.45f },  18.0f, 0.85f, false, false, "Cassetta Attrezzi Banco (OBJ)" },
         { { -65.6f, 0.05f, -13.80f }, -32.0f, 0.96f, true,  false, "Cassetta Attrezzi Jet (OBJ)" }
     });
 
-    // 4. Nuova Torre di Controllo ATC architettonica (~33m + radar rotante) e Paesaggio esterno.
+    // Torre ATC e paesaggio esterno
     buildControlTower(scene, g, termWallTex, corrugatedTex, { 68.0f, 0.0f, -48.0f });
     buildOuterLandscape(scene, textures, collisions, g, termWallTex, hazardTex, apronTex, pavingTex,
                         corrugatedTex, hangarFlrTex);
 
-    // 5. Oggetti composti sul piazzale (4 Torri faro, Manica a vento, Bandiera, 2 Carrelli, Coni).
+    // Arredi piazzale e recinzioni
     struct TowerSpec { const char* name; glm::vec3 pos; float rotY; };
     const TowerSpec towers[4] = {
         { "Torre Faro Hangar Sud",   { -52.0f, 0.0f,   8.0f },   45.0f },
@@ -1317,11 +1273,10 @@ void AirportBuilder::build(Scene& scene,
     buildBaggageCart(scene, g, "Carrello Bagagli Gate A3", {  18.0f, 0.0f, 13.5f }, -22.0f);
     buildSafetyCones(scene, g);
 
-    // 6. Recinzioni fisiche perimetrali + limiti mondo ampliati (pista Nord + viale Sud).
     buildPerimeterFences(scene, g);
     collisions.setWorldBounds(-180.0f, 180.0f, -144.0f, 74.0f);
 
-    // 7. Flotta Aerei A330 OBJ (4 istanze da 1 mesh GPU, 3 livree) + Business Jet + Elicottero EC135.
+    // Velivoli OBJ: 4 A330 (1 mesh GPU, 3 livree), Business Jet ed Elicottero EC135
     struct PlaneStand { const char* name; glm::vec3 pos; float rotY, span; int liveryId; bool onRunway; };
     const PlaneStand stands[4] = {
         { "Aereo Gate A1 - Compagnia Blu (OBJ)",   { -34.0f, 0.0f,   -6.0f }, 86.0f, 34.0f, 0, false },
@@ -1336,7 +1291,7 @@ void AirportBuilder::build(Scene& scene,
         planeSpots.push_back({ s.pos, s.rotY, s.span, false, s.onRunway, s.name });
 
     const auto planeIds = spawnObjInstances(
-        scene, textures, findFirstExisting({"models/aereo/aereo.obj", "models/aereo.obj"}), "Aereo", planeSpots);
+        scene, textures, "models/aereo/aereo.obj", "Aereo", planeSpots);
     for (std::size_t i = 0; i < planeIds.size(); ++i) {
         if (stands[i].liveryId == 1)
             applyAirplaneLivery(scene.object(planeIds[i]), redLiveryTex, {0.55f, 0.05f, 0.08f}, true);
@@ -1347,21 +1302,15 @@ void AirportBuilder::build(Scene& scene,
 
     constexpr std::size_t kInvalid = static_cast<std::size_t>(-1);
 
-    // Slot 5: Business Jet dentro il Grande Hangar (muso di jet.obj su -X -> rotY = 180° punta Est/+X
-    // verso il portellone aperto; centrato in (-74, -20) con ampio passaggio attorno a Vetrina e Banco).
-    const std::string jetPath = findFirstExisting({
-        "models/jet/jet.obj",
-        "models/jet.obj"
-    });
-    if (!jetPath.empty()) {
+    // Business Jet nell'hangar: in jet.obj il muso e' su -X, quindi rotY = 180 punta a Est verso il portellone
+    {
         const glm::vec3 hangarJetPos(-74.0f, 0.05f, -20.0f);
         const std::size_t jetId = loadObjSlotOnGround(
-            scene, textures, jetPath,
+            scene, textures, "models/jet/jet.obj",
             hangarJetPos, glm::vec3(0.0f, 180.0f, 0.0f),
             21.0f, "Jet Hangar (OBJ)");
         if (jetId != kInvalid) {
             scene.object(jetId).collidable = false;
-            // Collider sagomati: fusoliera centrale + fascia ali basse (lascia libero l'ingresso Hangar).
             addGroundBoxCollider(collisions, hangarJetPos,
                                  glm::vec3(19.6f, 3.8f, 3.0f), "Jet Hangar (Fusoliera)");
             addGroundBoxCollider(collisions, hangarJetPos + glm::vec3(-0.6f, 0.0f, 0.0f),
@@ -1369,22 +1318,16 @@ void AirportBuilder::build(Scene& scene,
         }
     }
 
-    // Slot 6: Elicottero EC135 sulla piazzola Eliporto dedicata (Est, ~19.5m).
-    // Nel file chopper.obj il muso punta verso -Z e la coda verso +Z.
-    const std::string heliPath = findFirstExisting({
-        "models/elicottero/chopper.obj",
-        "models/elicottero/elicottero.obj",
-        "models/elicottero.obj"
-    });
-    if (!heliPath.empty()) {
+    // Elicottero EC135 sull'eliporto: in chopper.obj il muso punta su -Z
+    {
         const glm::vec3 heliPos(68.0f, 0.0f, -6.0f);
         const std::size_t heliId = loadObjSlotOnGround(
-            scene, textures, heliPath,
+            scene, textures, "models/elicottero/chopper.obj",
             heliPos, glm::vec3(0.0f, 55.0f, 0.0f),
             19.5f, "Elicottero EC135 (OBJ)");
         if (heliId != kInvalid) {
             scene.object(heliId).collidable = false;
-            // Collider compatti per cabina/pattini e trave di coda (esclude il rotore alto a ~5.5m).
+            // Esclude il rotore alto (~5.5m) dal collider cosi' ci si puo' avvicinare alla cabina
             addGroundBoxCollider(collisions, glm::vec3(67.0f, 0.0f, -6.7f),
                                  glm::vec3(5.2f, 3.8f, 5.2f), "Elicottero EC135 (Cabina)");
             addGroundBoxCollider(collisions, glm::vec3(71.5f, 0.0f, -3.5f),
@@ -1392,26 +1335,25 @@ void AirportBuilder::build(Scene& scene,
         }
     }
 
-    // Costruzione iniziale di tutti gli AABB di collisione.
     collisions.rebuildFromScene(scene);
 }
 
 void AirportBuilder::applyViewpointPreset(Camera& camera, int presetIndex, float eyeHeight) {
     camera.fovDegrees = 55.0f;
     switch (presetIndex) {
-        case 1: // Piazzale / Flotta Aerei 1:1 / Pista
+        case 1: // Piazzale e flotta aerei
             camera.position = glm::vec3(0.0f, eyeHeight, 18.5f);
             camera.target   = glm::vec3(0.0f, eyeHeight + 1.4f, -10.0f);
             break;
-        case 2: // Ingresso Hangar / Vetrina Shading & Blinn-Phong
+        case 2: // Hangar e vetrina confronto shading/speculare
             camera.position = glm::vec3(-53.0f, eyeHeight, -7.0f);
             camera.target   = glm::vec3(-61.5f, eyeHeight + 0.15f, -7.0f);
             break;
-        case 3: // Vista Torre di Controllo ATC & Eliporto
+        case 3: // Torre ATC ed eliporto
             camera.position = glm::vec3(44.0f, eyeHeight, 8.0f);
             camera.target   = glm::vec3(68.0f, 11.5f, -34.0f);
             break;
-        case 0: // Ingresso Grande Terminal (stato iniziale della visita)
+        case 0: // Terminal (stato iniziale)
         default:
             camera.position = glm::vec3(0.0f, eyeHeight, 37.5f);
             camera.target   = glm::vec3(0.0f, eyeHeight + 0.4f, 10.0f);

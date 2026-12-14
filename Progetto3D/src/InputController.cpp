@@ -2,8 +2,6 @@
 
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/constants.hpp>
 #include <imgui.h>
 
 #include <algorithm>
@@ -17,10 +15,8 @@
 #include "ViewportManager.h"
 
 static bool selectedTransform(Scene& scene, const GuiLayer& gui,
-                              Transform*& target, glm::mat3& parentLinear,
-                              glm::vec3& anchor) {
+                              Transform*& target, glm::vec3& anchor) {
     target = nullptr;
-    parentLinear = glm::mat3(1.0f);
     if (gui.selected() < 0 ||
         static_cast<std::size_t>(gui.selected()) >= scene.objectCount()) return false;
     const std::size_t index = static_cast<std::size_t>(gui.selected());
@@ -38,7 +34,7 @@ static bool rayPlanePoint(const PickingRay& ray, const glm::vec3& point,
     return true;
 }
 
-static bool isCurrentSelection(const Scene&, const GuiLayer& gui, int hit) {
+static bool isCurrentSelection(const GuiLayer& gui, int hit) {
     return hit >= 0 && gui.selected() == hit;
 }
 
@@ -69,9 +65,7 @@ void InputController::update(GLFWwindow* window, Camera& camera, Scene& scene,
     InputState& input = state_;
     input.lastCollided = false;
 
-    // -------------------------------------------------------------------------
-    // 1. TASTO ESC: rilascia mouse / annulla operazione / chiude app.
-    // -------------------------------------------------------------------------
+    // ESC in ordine di priorita': libera mouse FPS -> annulla trascinamento -> chiude finestra
     const bool escapePressed = glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS;
     if (escapePressed && !input.previousEscape) {
         if (input.freeLook) {
@@ -96,9 +90,6 @@ void InputController::update(GLFWwindow* window, Camera& camera, Scene& scene,
     const bool mouseOnGui = !input.freeLook && (ImGui::GetIO().WantCaptureMouse ||
                             ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow));
 
-    // -------------------------------------------------------------------------
-    // 2. SCORCIATOIE GLOBALI (F2, HOME, TAB, F6)
-    // -------------------------------------------------------------------------
     if (!keyboardOnGui) {
         const bool f2 = glfwGetKey(window, GLFW_KEY_F2) == GLFW_PRESS;
         if (f2 && !input.previousF2) gui.togglePanel();
@@ -131,15 +122,12 @@ void InputController::update(GLFWwindow* window, Camera& camera, Scene& scene,
         input.previousF6 = f6;
     }
 
-    // -------------------------------------------------------------------------
-    // 3. MODALITA' VISITA IN PRIMA PERSONA CON COLLISIONI
-    // -------------------------------------------------------------------------
+    // Modalita' Visita FPS (movimento sul piano XZ con collisioni, quota Y fissa a eyeHeight)
     if (gui.visitMode()) {
         if (viewportManager.fourViews()) {
             viewportManager.exitFourViews();
         }
 
-        // F5 passa rapidamente alla modalita' Editor con le 4 viste.
         if (!keyboardOnGui) {
             const bool f5 = glfwGetKey(window, GLFW_KEY_F5) == GLFW_PRESS;
             if (f5 && !input.previousF5) {
@@ -152,7 +140,7 @@ void InputController::update(GLFWwindow* window, Camera& camera, Scene& scene,
             input.previousF5 = f5;
         }
 
-        // A. Rotazione della vista (SEMPRE attiva anche quando il movimento e' bloccato).
+        // La rotazione camera resta indipendente dalle collisioni cosi' ci si puo' sempre girare
         double x = 0.0, y = 0.0;
         glfwGetCursorPos(window, &x, &y);
         const bool rightBtn = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
@@ -194,7 +182,7 @@ void InputController::update(GLFWwindow* window, Camera& camera, Scene& scene,
                 camera.rotateFreeLook(yawStep, pitchStep, 1.0f);
             }
 
-            // B. Spostamento sul piano XZ indipendente dal framerate (delta time) + collisioni.
+            // Spostamento scalato con dt per avere velocita' indipendente dal framerate
             const bool sprint = (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS) ||
                                 (glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS);
             const float speed = sprint ? 19.0f : 8.5f;
@@ -206,7 +194,7 @@ void InputController::update(GLFWwindow* window, Camera& camera, Scene& scene,
             if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) right += step;
             if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) right -= step;
 
-            // Normalizza il movimento diagonale per mantenere velocita' costante.
+            // Normalizza la diagonale (1/sqrt(2)) per evitare velocita' 1.41x con due tasti insieme
             if (forward != 0.0f && right != 0.0f) {
                 const float invSqrt2 = 0.70710678f;
                 forward *= invSqrt2;
@@ -235,9 +223,7 @@ void InputController::update(GLFWwindow* window, Camera& camera, Scene& scene,
         return;
     }
 
-    // -------------------------------------------------------------------------
-    // 4. MODALITA' EDITOR 3D (funzionalita' di Base1 integralmente conservate)
-    // -------------------------------------------------------------------------
+    // Modalita' Editor 3D (camera libera / orbit, 4 viste F5, picking, TRS)
     if (input.freeLook) {
         double x = 0.0, y = 0.0;
         glfwGetCursorPos(window, &x, &y);
@@ -372,31 +358,27 @@ void InputController::update(GLFWwindow* window, Camera& camera, Scene& scene,
             ? viewportManager.pickAtCursor(window, scene, camera, picker, x, y)
             : -1;
         if (input.moveMode && !mouseOnGui &&
-            isCurrentSelection(scene, gui, pressedHit)) {
+            isCurrentSelection(gui, pressedHit)) {
             Transform* target = nullptr;
-            glm::mat3 parentLinear(1.0f);
             glm::vec3 anchor(0.0f);
             MouseRegionRay mouseRay;
-            if (selectedTransform(scene, gui, target, parentLinear, anchor) &&
+            if (selectedTransform(scene, gui, target, anchor) &&
                 target && viewportManager.cursorRay(window, camera, x, y, mouseRay)) {
-                if (std::abs(glm::determinant(parentLinear)) > 1e-15f) {
-                    glm::vec3 normal(0.0f, 1.0f, 0.0f);
-                    if (mouseRay.kind == 0) normal = glm::vec3(0, 0, 1);
-                    if (mouseRay.kind == 1) normal = glm::vec3(0, 1, 0);
-                    if (mouseRay.kind == 2) normal = glm::vec3(1, 0, 0);
-                    glm::vec3 hit;
-                    if (rayPlanePoint(mouseRay.ray, anchor, normal, hit)) {
-                        input.moving = true;
-                        input.moveTarget = target;
-                        input.originalPosition = target->position;
-                        input.anchorAtPress = anchor;
-                        input.grabPoint = hit;
-                        input.planeNormal = normal;
-                        input.parentToWorld = parentLinear;
-                        input.dragRegionKind = mouseRay.kind;
-                        input.canPick = false;
-                        gui.setOperation("Traslazione mouse");
-                    }
+                glm::vec3 normal(0.0f, 1.0f, 0.0f);
+                if (mouseRay.kind == 0) normal = glm::vec3(0, 0, 1);
+                if (mouseRay.kind == 1) normal = glm::vec3(0, 1, 0);
+                if (mouseRay.kind == 2) normal = glm::vec3(1, 0, 0);
+                glm::vec3 hit;
+                if (rayPlanePoint(mouseRay.ray, anchor, normal, hit)) {
+                    input.moving = true;
+                    input.moveTarget = target;
+                    input.originalPosition = target->position;
+                    input.anchorAtPress = anchor;
+                    input.grabPoint = hit;
+                    input.planeNormal = normal;
+                    input.dragRegionKind = mouseRay.kind;
+                    input.canPick = false;
+                    gui.setOperation("Traslazione mouse");
                 }
             }
         }
@@ -409,10 +391,7 @@ void InputController::update(GLFWwindow* window, Camera& camera, Scene& scene,
             glm::vec3 hit;
             if (rayPlanePoint(mouseRay.ray, input.anchorAtPress,
                               input.planeNormal, hit)) {
-                const glm::vec3 deltaWorld = hit - input.grabPoint;
-                const glm::vec3 deltaLocal =
-                    glm::inverse(input.parentToWorld) * deltaWorld;
-                input.moveTarget->position = input.originalPosition + deltaLocal;
+                input.moveTarget->position = input.originalPosition + (hit - input.grabPoint);
                 input.moveTarget->updateModelMatrix();
             }
         }

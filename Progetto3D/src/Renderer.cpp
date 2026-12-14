@@ -18,7 +18,6 @@ void Renderer::draw(const Scene& scene, const Camera& camera, float aspect,
     shader_.setInt("uSpecularModel", specularModel_);
     shader_.setInt("uDiffuseTexture", 0);
 
-    // Invio uniforme di entrambe le sorgenti luminose agli shader.
     static const char* kPosNames[2]  = { "uLightPositions[0]", "uLightPositions[1]" };
     static const char* kColNames[2]  = { "uLightColors[0]",    "uLightColors[1]" };
     static const char* kAmbNames[2]  = { "uLightAmbient[0]",   "uLightAmbient[1]" };
@@ -69,7 +68,7 @@ void Renderer::draw(const Scene& scene, const Camera& camera, float aspect,
             scene.geometry(part.geometryIndex).draw();
             if (objWireframe) glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 
-            // Contorno wireframe della sola parte selezionata (funzione editor).
+            // Contorno wireframe della parte selezionata (polygon offset evita z-fighting col solido)
             if (highlight && !wireframe && !objWireframe) {
                 glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
                 glEnable(GL_POLYGON_OFFSET_LINE);
@@ -93,11 +92,10 @@ void Renderer::draw(const Scene& scene, const Camera& camera, float aspect,
     }
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 
-    // Marcatori visivi delle due sorgenti luminose.
     if (showLightMarker_) {
         const glm::vec3 markerColors[2] = {
-            glm::vec3(1.0f, 0.92f, 0.18f), // Luce 1 (Sole): giallo caldo
-            glm::vec3(0.35f, 0.90f, 1.0f)  // Luce 2 (Faro mobile): ciano brillante
+            glm::vec3(1.0f, 0.92f, 0.18f), // Luce 1 (sole)
+            glm::vec3(0.35f, 0.90f, 1.0f)  // Luce 2 (faro)
         };
         shader_.setVec3("uDiffuseColor", glm::vec3(1.0f));
         shader_.setVec3("uSpecularColor", glm::vec3(0.0f));
@@ -113,7 +111,7 @@ void Renderer::draw(const Scene& scene, const Camera& camera, float aspect,
             if (!lights_[i].enabled) continue;
             glm::mat4 marker(1.0f);
             marker = glm::translate(marker, lights_[i].position);
-            // Il sole lontano ha un marcatore leggermente piu' grande per essere visibile.
+            // Il marcatore del sole e' piu' grande per restare visibile da lontano
             const float radius = (i == 0) ? lightMarkerRadius_ * 2.2f : lightMarkerRadius_;
             marker = glm::scale(marker, glm::vec3(radius));
             shader_.setMatrix("uModel", marker);
@@ -122,7 +120,6 @@ void Renderer::draw(const Scene& scene, const Camera& camera, float aspect,
         }
     }
 
-    // Visualizzazione debug dei volumi AABB di collisione (wireframe verde).
     if (showColliders_ && collisionBoxes_ != nullptr) {
         glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
         shader_.setVec3("uObjectColor", glm::vec3(0.15f, 0.95f, 0.35f));

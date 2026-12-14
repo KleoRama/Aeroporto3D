@@ -1,11 +1,8 @@
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/constants.hpp>
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <iostream>
 #include <stdexcept>
 
@@ -23,7 +20,6 @@
 #include "AirportBuilder.h"
 
 int main() {
-    // 1. Inizializzazione finestra GLFW e contesto OpenGL 3.3 Core.
     if (!glfwInit()) {
         std::cerr << "Errore: impossibile inizializzare GLFW.\n";
         return -1;
@@ -49,7 +45,7 @@ int main() {
     glfwSwapInterval(1);
     glEnable(GL_DEPTH_TEST);
 
-    // Lo scope distrugge ordinatamente tutte le risorse OpenGL prima del contesto GLFW.
+    // Scope interno per distruggere VAO/VBO/shader prima di glfwTerminate()
     try {
         Shader shader("shaders/objects.vert", "shaders/objects.frag");
         Renderer renderer(shader);
@@ -64,7 +60,7 @@ int main() {
         playerCollider.eyeHeight = 1.75f;
         playerCollider.headClearance = 0.20f;
 
-        // 2. Geometrie procedurali condivise (una sola copia GPU per ciascuna primitiva).
+        // Primitive create una sola volta in GPU e condivise da tutte le istanze della scena
         AirportGeometries g;
         g.cube     = scene.addGeometry(ShapeGenerator::cube());
         g.plane    = scene.addGeometry(ShapeGenerator::plane());
@@ -78,11 +74,9 @@ int main() {
             g.cube, g.plane, g.pyramid, g.sphere, g.torus, g.cylinder, g.cone
         };
 
-        // 3. Costruzione della scena completa dell'Aeroporto Regionale.
         AirportBuilder::build(scene, textures, collisions, g);
         renderer.setCollisionBoxes(&collisions.boxes());
 
-        // 4. Stato iniziale della telecamera in prima persona (dentro il Terminal).
         AirportBuilder::applyViewpointPreset(camera, 0, playerCollider.eyeHeight);
 
         GuiLayer gui(window, scene, geometryIds, textures);
@@ -100,9 +94,9 @@ int main() {
 
         double lastTime = glfwGetTime();
 
-        // 5. Ciclo principale di aggiornamento e rendering.
         while (!glfwWindowShouldClose(window)) {
             const double time = glfwGetTime();
+            // Clamp di dt a 50ms per evitare salti di movimento se la finestra si ferma
             const float dt = std::min(static_cast<float>(time - lastTime), 0.05f);
             lastTime = time;
             glfwPollEvents();
@@ -111,7 +105,6 @@ int main() {
             glfwGetFramebufferSize(window, &width, &height);
             if (width < 2 || height < 2) continue;
 
-            // Aggiorna animazioni leggere (radar Torre ATC) e gli AABB di collisione.
             AirportBuilder::updateAnimations(scene, dt);
             collisions.rebuildFromScene(scene);
 
@@ -125,7 +118,6 @@ int main() {
             gui.beginFrame();
             gui.draw(renderer, input.moveMode(), input.moving(), hudState);
 
-            // Azioni richieste dai pulsanti GUI o dalle scorciatoie.
             if (gui.consumeExitRequest()) {
                 glfwSetWindowShouldClose(window, true);
             }

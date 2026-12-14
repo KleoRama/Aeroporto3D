@@ -11,7 +11,6 @@
 #include <array>
 #include <vector>
 
-// Parametri di una singola sorgente luminosa.
 struct LightSource {
     glm::vec3 position{0.0f, 10.0f, 0.0f};
     glm::vec3 color{1.0f, 1.0f, 1.0f};
@@ -21,8 +20,9 @@ struct LightSource {
     bool enabled = true;
 };
 
-// Renderer didattico con 2 sorgenti luminose, shading Flat/Gouraud/Phong,
-// modello speculare Phong/Blinn-Phong, skybox cubemap e debug AABB opzionale.
+// Renderer didattico: la sfera gialla indica la posizione della luce.
+// La geometria del marcatore non viene inserita nella Scene:
+// non e' selezionabile e non altera gli indici delle istanze.
 class Renderer {
 public:
     explicit Renderer(const Shader& shader)
@@ -33,7 +33,7 @@ public:
     }
 
     void resetDefaults() {
-        // Luce 1: Sole diurno (coerente con la direzione del sole nella skybox).
+        // Luce 1: sole diurno (posizione allineata al sole della skybox)
         lights_[0].position = glm::vec3(85.0f, 95.0f, 95.0f);
         lights_[0].color = glm::vec3(1.0f, 0.97f, 0.91f);
         lights_[0].ambientIntensity = 0.24f;
@@ -41,7 +41,7 @@ public:
         lights_[0].specularIntensity = 0.45f;
         lights_[0].enabled = true;
 
-        // Luce 2: Faro mobile da piazzale/hangar (regolabile indipendentemente via GUI X/Y/Z).
+        // Luce 2: faro mobile vicino all'hangar (spostabile su X/Y/Z dalla GUI)
         lights_[1].position = glm::vec3(-58.5f, 6.2f, -6.5f);
         lights_[1].color = glm::vec3(0.84f, 0.93f, 1.0f);
         lights_[1].ambientIntensity = 0.08f;
@@ -49,9 +49,9 @@ public:
         lights_[1].specularIntensity = 0.78f;
         lights_[1].enabled = true;
 
-        globalShadingMode_ = 2;      // 2 = Phong shading
-        useGlobalShading_ = true;    // Controllo rapido globale dalla GUI
-        specularModel_ = 0;          // 0 = Phong, 1 = Blinn-Phong
+        globalShadingMode_ = 2;   // 0 = Flat, 1 = Gouraud, 2 = Phong
+        useGlobalShading_ = true;
+        specularModel_ = 0;       // 0 = Phong (R.V), 1 = Blinn-Phong (N.H)
         globalLightingEnabled_ = true;
         globalTexturesEnabled_ = true;
         skyboxEnabled_ = true;
@@ -73,11 +73,9 @@ public:
     void setSkyboxEnabled(bool value) { skyboxEnabled_ = value; }
     bool skyboxEnabled() const { return skyboxEnabled_; }
 
-    // Accesso alle due sorgenti luminose (indice 0 = Luce 1, indice 1 = Luce 2).
     LightSource& light(std::size_t index) { return lights_.at(index); }
     const LightSource& light(std::size_t index) const { return lights_.at(index); }
 
-    // Metodi di compatibilita' con Base1 (agiscono sulla Luce 1).
     void setLightPosition(const glm::vec3& position) { lights_[0].position = position; }
     const glm::vec3& lightPosition() const { return lights_[0].position; }
 
@@ -92,25 +90,21 @@ public:
     }
     float lightMarkerRadius() const { return lightMarkerRadius_; }
 
-    // Modalita' di shading: 0 = Flat, 1 = Gouraud, 2 = Phong.
     void setGlobalShadingMode(int mode) { globalShadingMode_ = glm::clamp(mode, 0, 2); }
     int globalShadingMode() const { return globalShadingMode_; }
 
     void setUseGlobalShading(bool value) { useGlobalShading_ = value; }
     bool useGlobalShading() const { return useGlobalShading_; }
 
-    // Modello speculare (separato dallo shading): 0 = Phong, 1 = Blinn-Phong.
     void setSpecularModel(int model) { specularModel_ = glm::clamp(model, 0, 1); }
     int specularModel() const { return specularModel_; }
 
-    // Interruttori globali per confronti didattici (illuminazione / texture).
     void setGlobalLightingEnabled(bool value) { globalLightingEnabled_ = value; }
     bool globalLightingEnabled() const { return globalLightingEnabled_; }
 
     void setGlobalTexturesEnabled(bool value) { globalTexturesEnabled_ = value; }
     bool globalTexturesEnabled() const { return globalTexturesEnabled_; }
 
-    // Visualizzazione wireframe opzionale dei volumi AABB di collisione.
     void setCollisionBoxes(const std::vector<AABB>* boxes) { collisionBoxes_ = boxes; }
     void setShowColliders(bool value) { showColliders_ = value; }
     bool showColliders() const { return showColliders_; }

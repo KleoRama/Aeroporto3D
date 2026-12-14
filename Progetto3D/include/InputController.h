@@ -12,8 +12,7 @@ class GuiLayer;
 class Picker;
 class ViewportManager;
 
-// Gestisce l'interazione utente sia in Modalita' Visita 1a Persona (con collisioni)
-// sia in Modalita' Editor 3D (picking, 4 viste F5, spostamento oggetti G/T/R/H).
+// Gestisce input in modalita' Visita FPS (con collisioni) e modalita' Editor (picking, 4 viste, TRS)
 class InputController {
 public:
     void update(GLFWwindow* window, Camera& camera, Scene& scene,
@@ -23,7 +22,7 @@ public:
                 const CameraCollider& collider,
                 float dt);
 
-    // Applica il picking pendente (in modalita' Editor) e restituisce l'Object sotto il mouse.
+    // Risolve il click pendente in modalita' Editor e restituisce l'indice dell'Object sotto il cursore
     int updateSelectionAndHover(GLFWwindow* window, Scene& scene,
                                 Camera& camera, GuiLayer& gui,
                                 const Picker& picker,
@@ -83,7 +82,6 @@ private:
         glm::vec3 anchorAtPress{0.0f};
         glm::vec3 grabPoint{0.0f};
         glm::vec3 planeNormal{0.0f, 1.0f, 0.0f};
-        glm::mat3 parentToWorld{1.0f};
         int dragRegionKind = 3;
         double lastX = 0.0;
         double lastY = 0.0;

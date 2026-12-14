@@ -55,8 +55,7 @@ struct Instance : Transform {
     bool hasOriginalProceduralMaterial = false;
     bool visible = true;
     bool selectable = true;
-    // Se true e l'Object genitore ha collidable && colliderPerPart, genera un AABB.
-    bool collidable = true;
+    bool collidable = true; // usato solo se l'Object padre ha colliderPerPart == true
     // Trasformazione del nodo Assimp, identita' per primitive procedurali.
     glm::mat4 sourceTransform{1.0f};
 };
@@ -66,13 +65,10 @@ struct Object : Transform {
     std::string name;
     bool visible = true;
     bool selectable = true;
-    // Se true, l'Object genera uno o piu' volumi AABB nel CollisionSystem.
     bool collidable = false;
-    // Se true genera un AABB per ciascuna Instance collidable (es. stanze/pareti);
-    // se false genera un unico AABB globale per l'intero Object (es. mobili, OBJ).
+    // true: un AABB per ogni Instance collidable (edifici/archi); false: un solo AABB per l'intero Object
     bool colliderPerPart = false;
-    // Se true, l'Object e' disegnato ma non influenza lo zoom automatico F5.
-    bool excludeFromAutoFit = false;
+    bool excludeFromAutoFit = false; // escluso dallo zoom automatico F5
     glm::mat4 normalizationMatrix{1.0f};
     // Mostra l'ancora esattamente sul pivot (per oggetti composti).
     bool anchorAtPivot = false;

@@ -9,7 +9,7 @@ class TextureLibrary;
 class CollisionSystem;
 class Camera;
 
-// ID delle geometrie condivise nella Scene (nessuna duplicazione di mesh).
+// Indici delle 7 primitive condivise in GPU (caricate una volta sola in main.cpp)
 struct AirportGeometries {
     std::size_t cube = 0;
     std::size_t plane = 0;
@@ -20,27 +20,20 @@ struct AirportGeometries {
     std::size_t cone = 0;
 };
 
-// Costruisce la scena completa dell'Aeroporto Regionale ampliato
-// (Grande Terminal con 3 Gate, Piazzale esteso con 4 piazzole aerei + eliporto,
-// Hangar aperto, Torre di controllo ATC, Pista, Oggetti composti e Slot OBJ).
 class AirportBuilder {
 public:
-    // Costruisce tutti gli elementi dell'aeroporto e configura il perimetro di collisione.
     static void build(Scene& scene,
                       TextureLibrary& textures,
                       CollisionSystem& collisions,
                       const AirportGeometries& g);
 
-    // Applica un punto di vista sicuro in prima persona (0=Terminal, 1=Piazzale,
-    // 2=Hangar/Vetrina Shading, 3=Torre di controllo).
+    // Preset camera FPS: 0 = Terminal, 1 = Piazzale, 2 = Hangar/Vetrina, 3 = Torre ATC
     static void applyViewpointPreset(Camera& camera, int presetIndex, float eyeHeight = 1.75f);
 
-    // Aggiorna le animazioni leggere della scena (es. antenna radar Torre ATC) in base a dt.
     static void updateAnimations(Scene& scene, float dt);
 
-    // Carica un modello OBJ (o formati Assimp) in uno slot appoggiandolo
-    // automaticamente al suolo (groundY) tramite calcolo del bounding box.
-    // Restituisce l'ID dell'Object creato, oppure static_cast<std::size_t>(-1) se assente.
+    // Carica un OBJ via Assimp, lo scala a targetMaxSpan (ObjLoader normalizza a 2.0) e lo appoggia a groundPosition.y.
+    // Restituisce static_cast<std::size_t>(-1) se il file manca o supera il limite di sicurezza.
     static std::size_t loadObjSlotOnGround(Scene& scene,
                                            TextureLibrary& textures,
                                            const std::string& path,
@@ -49,7 +42,7 @@ public:
                                            float targetMaxSpan,
                                            const std::string& displayName = "");
 
-    // Posiziona (e appoggia esattamente a groundPosition.y) un Object gia' caricato/duplicato.
+    // Trasla l'oggetto in Y usando il minY del bounding box mondo per appoggiarlo a terra
     static void placeObjectOnGround(Scene& scene,
                                     std::size_t objectId,
                                     const glm::vec3& groundPosition,

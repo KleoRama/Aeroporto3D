@@ -14,13 +14,13 @@ public:
     void zoom(float amount);
     void moveLocal(float forward, float right, float vertical);
 
-    // Free Look / Prima Persona: rotazione sguardo e spostamento sul piano XZ.
+    // Free Look: rotazione dello sguardo e movimento sul piano XZ.
+    // Non modificano le funzioni preesistenti.
     void rotateFreeLook(float deltaX, float deltaY, float sensitivity);
     void moveFreeLook(float forward, float right, float vertical);
 
-    // Calcola lo spostamento desiderato senza applicarlo (usato dal CollisionSystem).
+    // Restituisce il delta sul piano XZ senza spostare la camera, cosi' lo risolve CollisionSystem
     glm::vec3 computeFreeLookDelta(float forward, float right, float vertical) const;
-
-    // Aggiorna position preservando esattamente la direzione dello sguardo.
+    // Sposta position e target dello stesso offset per mantenere lo sguardo invariato
     void setPositionKeepingLook(const glm::vec3& newPosition);
 };

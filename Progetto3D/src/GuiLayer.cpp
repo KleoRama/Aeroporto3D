@@ -187,9 +187,7 @@ void GuiLayer::drawVisitAndRenderingTab(Renderer& renderer,
     ImGui::SameLine();
     if (ImGui::Button("Torre"))        teleportPresetRequested_ = 3;
 
-    // -------------------------------------------------------------------------
-    // SEPARAZIONE NETTA tra Modalita' di Shading e Modello Speculare (Req. 5.3)
-    // -------------------------------------------------------------------------
+    // Shading (dove si valuta la luce) e modello speculare (R.V vs N.H) sono controllati separatamente
     ImGui::SeparatorText("1) Modalita' di Shading (Pipeline)");
     bool useGlobal = renderer.useGlobalShading();
     if (ImGui::Checkbox("Applica shading globale a tutta la scena", &useGlobal))
@@ -233,9 +231,6 @@ void GuiLayer::drawVisitAndRenderingTab(Renderer& renderer,
     ImGui::SameLine();
     ImGui::Checkbox("HUD a schermo", &showHud_);
 
-    // -------------------------------------------------------------------------
-    // SORGENTE LUMINOSA 1 (Sole diurno) - 3 controlli distinti X, Y, Z
-    // -------------------------------------------------------------------------
     ImGui::SeparatorText("Sorgente Luminosa 1 (Sole)");
     LightSource& l1 = renderer.light(0);
     ImGui::Checkbox("Attiva Luce 1", &l1.enabled);
@@ -250,9 +245,6 @@ void GuiLayer::drawVisitAndRenderingTab(Renderer& renderer,
         ImGui::TreePop();
     }
 
-    // -------------------------------------------------------------------------
-    // SORGENTE LUMINOSA 2 (Faro regolabile) - 3 controlli distinti X, Y, Z (Req 7.2)
-    // -------------------------------------------------------------------------
     ImGui::SeparatorText("Sorgente Luminosa 2 (Faro mobile)");
     LightSource& l2 = renderer.light(1);
     ImGui::Checkbox("Attiva Luce 2", &l2.enabled);

@@ -8,7 +8,6 @@
 struct GLFWwindow;
 class Renderer;
 
-// Stato live passato dal ciclo principale per aggiornare GUI e HUD.
 struct VisitHudState {
     bool mouseCaptured = false;
     bool colliding = false;
@@ -17,8 +16,7 @@ struct VisitHudState {
     bool fourViews = false;
 };
 
-// GUI ImGui: combina i controlli di visita/rendering richiesti dalle specifiche
-// con tutte le funzionalita' dell'editor 3D della base didattica.
+// GUI semplificata: seleziona sempre un Object, non livelli gerarchici diversi.
 class GuiLayer {
 public:
     GuiLayer(GLFWwindow* window, Scene& scene,
@@ -40,7 +38,7 @@ public:
 
     void setVisitMode(bool value) {
         visitMode_ = value;
-        showAnchor_ = !value; // In modalita' Editor mostra subito gli anchor.
+        showAnchor_ = !value; // in Editor mostra gli anchor per il picking
     }
     void toggleVisitMode() { setVisitMode(!visitMode_); }
     void togglePanel() { showPanel_ = !showPanel_; }
@@ -69,7 +67,6 @@ public:
     const std::string& operation() const { return operation_; }
     void setMessage(const std::string& msg) { message_ = msg; }
 
-    // Ripristina le opzioni GUI allo stato iniziale della visita.
     void resetVisitUi() {
         visitMode_ = true;
         wireframe_ = false;
@@ -79,7 +76,7 @@ public:
         clearSelection();
     }
 
-    // Eventi una-tantum scatenati dai pulsanti della GUI.
+    // Flag one-shot impostati dai pulsanti GUI e letti nel loop di main.cpp
     bool consumeResetRequest() {
         const bool v = resetRequested_;
         resetRequested_ = false;
@@ -128,7 +125,7 @@ private:
     bool selectionTabPending_ = false;
     std::string axis_ = "Y", operation_ = "Nessuna";
     char texturePath_[512]{};
-    std::shared_ptr<Texture2D> previewTexture_;
+    std::shared_ptr<Texture2D> previewTexture_; // Tiene valida la texture della miniatura
     char modelPath_[512]{};
     std::string message_;
     bool normalizeObj_ = true;
