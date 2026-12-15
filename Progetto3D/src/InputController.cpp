@@ -205,6 +205,7 @@ void InputController::update(GLFWwindow* window, Camera& camera, Scene& scene,
             currentPos.y = collider.eyeHeight;
 
             if (forward != 0.0f || right != 0.0f) {
+                // Calcolo lo spostamento proiettato sul piano XZ e lo faccio validare da CollisionSystem
                 const glm::vec3 delta = camera.computeFreeLookDelta(forward, right, 0.0f);
                 glm::vec3 desiredPos = currentPos + delta;
                 desiredPos.y = collider.eyeHeight;
@@ -213,6 +214,7 @@ void InputController::update(GLFWwindow* window, Camera& camera, Scene& scene,
                 bool collided = false;
                 const glm::vec3 resolved = collisions.resolveMovement(
                     currentPos, desiredPos, collider, &collided, &hitLabel);
+                // Sposta position e target insieme per non far saltare la direzione dello sguardo
                 camera.setPositionKeepingLook(resolved);
                 input.lastCollided = collided;
                 if (collided) input.lastHitLabel = hitLabel;

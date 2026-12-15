@@ -62,3 +62,30 @@ CONTROLLI DI RENDERING (Pannello GUI - Tab "Visita & Luci")
 - Tab Editor 3D                   : "Scena" (sfondo, anchor, raggio marcatori), "Oggetto" (TRS, parti,
                                     duplica/elimina, aggiungi primitive/OBJ), "Materiali" (colori,
                                     shininess, UV tiling, texture e shading per singola parte)
+
+
+RISORSE UTILIZZATE E PROVENIENZA
+--------------------------------
+- Shader GLSL (Progetto3D/shaders/):
+    * objects.vert, objects.frag  : estesi dal template del laboratorio (2 luci, Blinn-Phong, alpha cutout)
+    * skybox.vert, skybox.frag    : dal template del corso
+
+- Modelli 3D OBJ/MTL (Progetto3D/models/, tutti per uso didattico non commerciale):
+    * Airbus A330-300 (aereo/)    : TurboSquid (con livree rossa e verde personalizzate)
+                                    https://www.turbosquid.com/it/3d-models/3d-airbus-a330300-2287506
+    * Business Jet (jet/)         : Sketchfab - Bombardier Global 7500
+                                    https://sketchfab.com/3d-models/bombardier-global-7500-with-half-interior-1a3d6c7e861649c8bfc1f998987546dd
+    * Montagne (montagna/)        : Sketchfab - Low Poly Mountain Free (materiali .mtl adattati)
+                                    https://sketchfab.com/3d-models/low-poly-mountain-free-dabda46f9be2416c93a4b584be17786b
+    * Cassetta attrezzi           : TurboSquid - Old Metal Tool Box Lowpoly PBR
+                                    https://www.turbosquid.com/it/3d-models/old-metal-tool-box-lowpoly-pbr-model-2287189
+    * Altri modelli (CGTrader & archivi 3D gratuiti per uso didattico):
+                                    https://www.cgtrader.com/items/2100033/download-page
+                                    (elicottero EC135, serbatoi carburante, alberi e piante terminal)
+
+- Texture 2D e Cubemap (Progetto3D/textures/):
+    * Altre texture 2D            : originali / generate appositamente per il progetto
+                                    (prato, asfalto, pista, pavimenti, pareti, marmo, legno, tappeto,
+                                    tabellone partenze, menu caffe', insegna ingresso, piazza)
+    * Skybox (textures/skybox/)   : 6 facce PNG (px, nx, py, ny, pz, nz) per uso didattico
+

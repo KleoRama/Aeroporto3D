@@ -18,6 +18,7 @@ bool expandBoundsFromPart(const Scene& scene, std::size_t objectIndex,
     const glm::vec3 bMin = g.boundsMin();
     const glm::vec3 bMax = g.boundsMax();
 
+    // Trasformo tutti gli 8 spigoli (bit 0/1/2 di corner) cosi' l'AABB resta esatto anche se l'oggetto e' ruotato
     for (int corner = 0; corner < 8; ++corner) {
         const glm::vec3 q(
             (corner & 1) ? bMax.x : bMin.x,
@@ -42,6 +43,7 @@ void CollisionSystem::addStaticBox(const glm::vec3& minBounds,
     staticBoxes_.push_back(box);
 }
 
+// Ricostruisce la lista di AABB mondo unendo i box statici manuali e gli oggetti collidibili della Scene
 void CollisionSystem::rebuildFromScene(const Scene& scene) {
     allBoxes_ = staticBoxes_;
 
@@ -50,6 +52,7 @@ void CollisionSystem::rebuildFromScene(const Scene& scene) {
         if (!obj.visible || !obj.collidable) continue;
 
         if (obj.colliderPerPart) {
+            // Edifici percorribili (Terminal, Hangar): un AABB per ogni muro/colonna, lasciando liberi i varchi
             for (const Instance& part : obj.instances) {
                 if (!part.visible || !part.collidable) continue;
                 glm::vec3 lo(std::numeric_limits<float>::max());
@@ -59,6 +62,7 @@ void CollisionSystem::rebuildFromScene(const Scene& scene) {
                 }
             }
         } else {
+            // Arredi/oggetti compatti: un unico AABB che avvolge tutte le parti dell'Object
             glm::vec3 lo(std::numeric_limits<float>::max());
             glm::vec3 hi(std::numeric_limits<float>::lowest());
             bool found = false;
@@ -177,7 +181,8 @@ glm::vec3 CollisionSystem::resolveMovement(const glm::vec3& currentPos,
     for (int s = 0; s < substeps; ++s) {
         const glm::vec3 beforeStep = pos;
 
-        // Risolvo X e Z separatamente cosi' contro una parete il giocatore scivola invece di bloccarsi
+        // Risolvo X e Z separatamente cosi' contro una parete il giocatore scivola invece di bloccarsi.
+        // Il ciclo fino a 4 iterazioni gestisce gli angoli (spingere fuori dal muro A puo' toccare il muro B).
         pos.x += stepDelta.x;
         for (int iter = 0; iter < 4; ++iter) {
             bool anyPush = false;

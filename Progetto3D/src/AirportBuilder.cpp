@@ -43,6 +43,7 @@ std::vector<std::size_t> spawnObjInstances(Scene& scene, TextureLibrary& texture
             : placements[idx].customName;
     };
 
+    // Prima istanza: legge il file OBJ/MTL con Assimp e crea i buffer VAO/VBO in GPU
     const std::size_t baseId = AirportBuilder::loadObjSlotOnGround(
         scene, textures, path, placements[0].pos,
         glm::vec3(0.0f, placements[0].rotY, 0.0f), placements[0].span, makeName(0));
@@ -59,13 +60,14 @@ std::vector<std::size_t> spawnObjInstances(Scene& scene, TextureLibrary& texture
     configure(baseId, 0);
     ids.push_back(baseId);
 
+    // Copie successive: duplicateObject() riutilizza le stesse Geometry gia' in GPU senza ricaricare l'OBJ
     for (std::size_t i = 1; i < placements.size(); ++i) {
         const std::size_t copyId = scene.duplicateObject(baseId);
         configure(copyId, i);
         AirportBuilder::placeObjectOnGround(
             scene, copyId, placements[i].pos,
             glm::vec3(0.0f, placements[i].rotY, 0.0f),
-            placements[i].span * 0.5f);
+            placements[i].span * 0.5f); // ObjLoader normalizza il lato lungo a 2.0 -> scala = span / 2
         ids.push_back(copyId);
     }
     return ids;
@@ -209,6 +211,7 @@ bool computeObjectWorldMinY(const Scene& scene, std::size_t objectId, float& out
         const glm::mat4 M = scene.worldMatrix(objectId, part);
         const glm::vec3 bMin = geom.boundsMin();
         const glm::vec3 bMax = geom.boundsMax();
+        // I bit 0, 1, 2 di c (0..7) generano tutte le 8 combinazioni degli spigoli del box locale
         for (int c = 0; c < 8; ++c) {
             const glm::vec3 corner(
                 (c & 1) ? bMax.x : bMin.x,
@@ -781,9 +784,7 @@ void buildOuterLandscape(Scene& scene, TextureLibrary& textures,
             { {  60,-0.1f, 200},  24, 145, false, true }, { { 122,-0.1f, 196},  98, 142, false, true },
             { { 185,-0.1f, 190}, 168, 138, false, true }
         };
-        const std::string mountainPath = std::filesystem::exists("models/montagna/montagna.obj")
-            ? "models/montagna/montagna.obj" : "models/montagne/montagna.obj";
-        spawnObjInstances(scene, textures, mountainPath, "Montagna Orizzonte", mountains);
+        spawnObjInstances(scene, textures, "models/montagna/montagna.obj", "Montagna Orizzonte", mountains);
     }
 
     // 69 alberi OBJ (3 specie); collider statico solo sul tronco per non bloccare sotto la chioma
@@ -1126,6 +1127,8 @@ void addAirlinerColliders(CollisionSystem& collisions,
 
 } // namespace
 
+// Posiziona un oggetto e lo appoggia esattamente a quota groundPosition.y:
+// siccome ObjLoader centra la mesh sul baricentro, senza questa correzione mezzo oggetto finirebbe sotto terra.
 void AirportBuilder::placeObjectOnGround(Scene& scene,
                                          std::size_t objectId,
                                          const glm::vec3& groundPosition,
@@ -1133,9 +1136,12 @@ void AirportBuilder::placeObjectOnGround(Scene& scene,
                                          float uniformScale) {
     if (objectId >= scene.objectCount()) return;
     Object& obj = scene.object(objectId);
+
+    // 1. Applico posizione, rotazione e scala per avere la matrice mondo aggiornata
     obj.setTRS(glm::vec3(groundPosition.x, groundPosition.y, groundPosition.z),
                rotationDeg, glm::vec3(uniformScale));
 
+    // 2. Trovo la quota Y piu' bassa reale in coordinate mondo e compenso lo scarto
     float minY = 0.0f;
     if (computeObjectWorldMinY(scene, objectId, minY)) {
         obj.position.y += (groundPosition.y - minY);
@@ -1143,6 +1149,7 @@ void AirportBuilder::placeObjectOnGround(Scene& scene,
     }
 }
 
+// Carica un modello OBJ via Assimp controllando esistenza e dimensione, lo scala a targetMaxSpan metri e lo posa a terra
 std::size_t AirportBuilder::loadObjSlotOnGround(Scene& scene,
                                                 TextureLibrary& textures,
                                                 const std::string& path,
@@ -1338,6 +1345,7 @@ void AirportBuilder::build(Scene& scene,
     collisions.rebuildFromScene(scene);
 }
 
+// Sposta la camera in uno dei 4 punti di vista rapidi della GUI (quota occhi fissa a eyeHeight)
 void AirportBuilder::applyViewpointPreset(Camera& camera, int presetIndex, float eyeHeight) {
     camera.fovDegrees = 55.0f;
     switch (presetIndex) {
@@ -1361,6 +1369,7 @@ void AirportBuilder::applyViewpointPreset(Camera& camera, int presetIndex, float
     }
 }
 
+// Animazione continua indipendente dal framerate: ruota il radar della torre ATC di 52 gradi/sec
 void AirportBuilder::updateAnimations(Scene& scene, float dt) {
     for (std::size_t i = 0; i < scene.objectCount(); ++i) {
         Object& obj = scene.object(i);

@@ -105,6 +105,7 @@ int main() {
             glfwGetFramebufferSize(window, &width, &height);
             if (width < 2 || height < 2) continue;
 
+            // Aggiorno animazioni (radar) e ricalcolo gli AABB dalla scena prima di muovere la camera
             AirportBuilder::updateAnimations(scene, dt);
             collisions.rebuildFromScene(scene);
 
